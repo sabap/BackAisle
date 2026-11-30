@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.123] - 2026-11-30
+
+- Signed-in pages skip the search for pending update files unless an update has staged files. The search still runs while those files are waiting.
+- System CPU and memory alerts reuse one reading for five minutes. The Admin Server page still reads processor and memory when the page opens.
+- Database setup runs again when the schema files change, and again after a database restore.
+- The dashboard builds each closet name from the location list already loaded.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.122] - 2026-11-30
 
 - On a rack page, an infrastructure editor can drag a placed unit to another U. A click still opens that unit. The closet row stays a sideways pan.

@@ -344,12 +344,16 @@ class BackAisleUpdate
 
     public static function applyPendingReplacements(): int
     {
+        $flag = BA_ROOT . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR . self::PENDING_FLAG;
+        // stagePending writes this flag after the pending file. A missing flag means there is nothing to promote.
+        if (!is_file($flag)) {
+            return 0;
+        }
         $root = realpath(BA_ROOT);
         if ($root === false) {
             return 0;
         }
         $left = 0;
-        $flag = BA_ROOT . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR . self::PENDING_FLAG;
         try {
             $it = new RecursiveIteratorIterator(
                 new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),

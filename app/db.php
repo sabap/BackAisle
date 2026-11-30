@@ -109,47 +109,58 @@ function ba_connect_sqlserver(array $db, bool $includeDatabase = true): PDO
     return $pdo;
 }
 
-function ba_db(bool $reconnect = false): PDO {
-    static $pdo = null;
-    if ($reconnect) {
-        $pdo = null;
+function ba_schema_fingerprint(): string
+{
+    $rels = [
+        'app/db.php',
+        'app/access.php',
+        'app/helpers.php',
+        'app/ldap.php',
+        'app/templates.php',
+        'app/webcred.php',
+    ];
+    $parts = [];
+    foreach ($rels as $rel) {
+        $path = BA_ROOT . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
+        $mtime = @filemtime($path);
+        $size = @filesize($path);
+        $parts[] = $rel . ':' . ($mtime === false ? 'missing' : (string)$mtime) . ':' . ($size === false ? '0' : (string)$size);
     }
-    if ($pdo instanceof PDO) {
-        return $pdo;
+    return hash('sha256', implode("\n", $parts));
+}
+
+function ba_schema_rev_read(PDO $pdo): ?string
+{
+    try {
+        $st = $pdo->prepare('SELECT v FROM settings WHERE k=?');
+        $st->execute(['schema_rev']);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        $st->closeCursor();
+        if (!is_array($row)) {
+            return null;
+        }
+        $row = array_change_key_case($row, CASE_LOWER);
+        $v = trim((string)($row['v'] ?? ''));
+        return $v === '' ? null : $v;
+    } catch (Throwable $e) {
+        return null;
     }
-    $cfg = ba_config();
-    $db = $cfg['db'] ?? ['driver' => 'sqlite', 'path' => BA_DB];
-    if (ba_db_driver() === 'sqlsrv') {
-        $pdo = ba_connect_sqlserver($db, true);
-        ba_ensure_infra_schema($pdo);
-        if (function_exists('ba_ensure_access_schema')) {
-            ba_ensure_access_schema($pdo);
-        }
-        if (function_exists('ba_ensure_webcred_schema')) {
-            ba_ensure_webcred_schema($pdo);
-        }
-        if (function_exists('ba_ensure_snmp_schema')) {
-            ba_ensure_snmp_schema($pdo);
-        }
-        if (function_exists('ba_ensure_floor_schema')) {
-            ba_ensure_floor_schema($pdo);
-        }
-        if (function_exists('ba_ensure_column')) {
-            ba_ensure_column($pdo, 'devices', 'agent_firmware', 'NVARCHAR(64) NULL');
-        }
-        return $pdo;
+}
+
+function ba_db_ensure(PDO $pdo): void
+{
+    $ready = function_exists('ba_ensure_access_schema')
+        && function_exists('ba_ensure_webcred_schema')
+        && function_exists('ba_ensure_snmp_schema')
+        && function_exists('ba_ensure_floor_schema')
+        && function_exists('ba_ensure_column')
+        && function_exists('ba_set_setting');
+    $rev = ba_schema_fingerprint();
+    $have = ba_schema_rev_read($pdo);
+    // A restored database carries the old revision, so the next full request migrates it.
+    if ($ready && is_string($have) && hash_equals($rev, $have)) {
+        return;
     }
-    $path = (string)($db['path'] ?? BA_DB);
-    if (!is_file($path)) {
-        throw new RuntimeException('Database not initialized. Run setup.php or collector seed first.');
-    }
-    $pdo = new BaPdo('sqlite:' . $path, null, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
-    $pdo->exec('PRAGMA journal_mode=WAL');
-    $pdo->exec('PRAGMA foreign_keys=ON');
-    $pdo->exec('PRAGMA busy_timeout=30000');
     ba_ensure_infra_schema($pdo);
     if (function_exists('ba_ensure_access_schema')) {
         ba_ensure_access_schema($pdo);
@@ -164,8 +175,45 @@ function ba_db(bool $reconnect = false): PDO {
         ba_ensure_floor_schema($pdo);
     }
     if (function_exists('ba_ensure_column')) {
-        ba_ensure_column($pdo, 'devices', 'agent_firmware', 'TEXT');
+        $spec = ba_db_driver() === 'sqlsrv' ? 'NVARCHAR(64) NULL' : 'TEXT';
+        ba_ensure_column($pdo, 'devices', 'agent_firmware', $spec);
     }
+    if ($ready) {
+        try {
+            ba_set_setting($pdo, 'schema_rev', $rev);
+        } catch (Throwable $e) {
+            // Leave schema_rev unset so the next full request runs the ensures again.
+        }
+    }
+}
+
+function ba_db(bool $reconnect = false): PDO {
+    static $pdo = null;
+    if ($reconnect) {
+        $pdo = null;
+    }
+    if ($pdo instanceof PDO) {
+        return $pdo;
+    }
+    $cfg = ba_config();
+    $db = $cfg['db'] ?? ['driver' => 'sqlite', 'path' => BA_DB];
+    if (ba_db_driver() === 'sqlsrv') {
+        $pdo = ba_connect_sqlserver($db, true);
+        ba_db_ensure($pdo);
+        return $pdo;
+    }
+    $path = (string)($db['path'] ?? BA_DB);
+    if (!is_file($path)) {
+        throw new RuntimeException('Database not initialized. Run setup.php or collector seed first.');
+    }
+    $pdo = new BaPdo('sqlite:' . $path, null, null, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $pdo->exec('PRAGMA journal_mode=WAL');
+    $pdo->exec('PRAGMA foreign_keys=ON');
+    $pdo->exec('PRAGMA busy_timeout=30000');
+    ba_db_ensure($pdo);
     return $pdo;
 }
 

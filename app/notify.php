@@ -879,10 +879,31 @@ function ba_notify_system_set(PDO $db, string $kind, bool $open, string $message
         ->execute([$kind, $flag, $message, $now]);
 }
 
+function ba_notify_wmi_cache_path(): string
+{
+    return BA_ROOT . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR . 'wmi-numbers.json';
+}
+
 function ba_notify_wmi_numbers(): array
 {
+    $empty = ['cpu' => null, 'memory_free_pct' => null];
+    $cache = ba_notify_wmi_cache_path();
+    if (is_file($cache)) {
+        $age = time() - (int)@filemtime($cache);
+        // System CPU and memory alerts can lag a few minutes. The Admin Server panel still reads WMI live.
+        if ($age >= 0 && $age < 300) {
+            $raw = @file_get_contents($cache);
+            $data = is_string($raw) ? json_decode($raw, true) : null;
+            if (is_array($data) && array_key_exists('cpu', $data) && array_key_exists('memory_free_pct', $data)) {
+                return [
+                    'cpu' => $data['cpu'] === null ? null : (int)$data['cpu'],
+                    'memory_free_pct' => $data['memory_free_pct'] === null ? null : (float)$data['memory_free_pct'],
+                ];
+            }
+        }
+    }
     if (!class_exists('COM')) {
-        return ['cpu' => null, 'memory_free_pct' => null];
+        return $empty;
     }
     try {
         $wmi = new COM('winmgmts:{impersonationLevel=impersonate}//./root/cimv2');
@@ -900,9 +921,17 @@ function ba_notify_wmi_numbers(): array
             }
             break;
         }
-        return ['cpu' => $cpu, 'memory_free_pct' => $freePct];
+        $out = ['cpu' => $cpu, 'memory_free_pct' => $freePct];
+        if ($cpu !== null || $freePct !== null) {
+            $dir = dirname($cache);
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+            @file_put_contents($cache, json_encode($out));
+        }
+        return $out;
     } catch (Throwable $e) {
-        return ['cpu' => null, 'memory_free_pct' => null];
+        return $empty;
     }
 }
 

@@ -127,8 +127,14 @@ function ba_idf_summaries(PDO $db): array {
         }
         $by[$key]['racks'] = (int)$rk['n'];
     }
+    $byId = [];
+    foreach (ba_groups($db) as $g) {
+        $byId[(int)$g['id']] = $g;
+    }
     foreach ($by as &$slot) {
-        $slot['path'] = $slot['group_id'] ? ba_group_path($db, (int)$slot['group_id']) : trim($slot['building'].' / '.$slot['idf_closet'], ' /');
+        $slot['path'] = $slot['group_id']
+            ? ba_group_path_from_map($byId, (int)$slot['group_id'])
+            : trim($slot['building'].' / '.$slot['idf_closet'], ' /');
         $slot['temp'] = $slot['temps'] ? array_sum($slot['temps']) / count($slot['temps']) : null;
         $slot['rh'] = $slot['rhs'] ? array_sum($slot['rhs']) / count($slot['rhs']) : null;
         $slot['power'] = $slot['powers'] ? array_sum($slot['powers']) : null;
