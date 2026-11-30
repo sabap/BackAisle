@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.122] - 2026-11-30
+
+- On a rack page, an infrastructure editor can drag a placed unit to another U. A click still opens that unit. The closet row stays a sideways pan.
+- An empty span saves immediately. Height and face stay the same, and the unit stays on that rack. Dropping it on its current U saves nothing.
+- One unit in the way is a trade only when that unit fits in the space being vacated, the two new spans do not still overlap, and a third unit is not in that space. The page asks before anything moves.
+- Any other occupied drop writes nothing and names the units in the way. A front-only unit can share a U with a rear-only unit. A UPS fills the rack depth.
+- The server checks the span again while saving. A span taken in the meantime is refused. Device properties still has Bottom U.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.121] - 2026-11-25
 
 - Inventory has one Add device button. Choose UPS, Switch, Router, Patch panel, or Other. A UPS asks for the vendor first, then a template for that vendor. Factory defaulted is available for CyberPower when the person can edit the organization. On, it asks for a config profile and the Web/SSH/FTP login to write on the card, signs in with the factory account, and queues the same provision job as Add default UPS. Minimum firmware and the battery date still come from Power, Vendors. Off, the Web/SSH/FTP login is the login used to connect.

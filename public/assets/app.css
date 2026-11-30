@@ -500,6 +500,28 @@ a.idf-empty:hover {
 }
 .idf-dev-name { font-size:.68rem; font-weight:700; line-height:1.1; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .idf-dev-u { font-size:.58rem; opacity:.9; }
+.rack-drag-note { margin: -.25rem 0 .85rem; }
+.idf-detail-grid .idf-movable { cursor: grab; touch-action: none; user-select: none; }
+.idf-detail-grid .idf-movable.is-dragging { cursor: grabbing; opacity: .78; z-index: 5; }
+.idf-detail-grid .idf-movable.is-free-target { outline: 2px solid #22c55e; outline-offset: -2px; }
+.idf-detail-grid .idf-movable.is-swap-target { outline: 2px solid #eab308; outline-offset: -2px; }
+.idf-detail-grid .idf-movable.is-block-target { outline: 2px solid #ef4444; outline-offset: -2px; }
+.idf-shift {
+  position: absolute; left: 0; right: 0; z-index: 4; box-sizing: border-box;
+  pointer-events: none; border: 2px dashed transparent;
+}
+.idf-shift.is-free { background: rgba(34,197,94,.28); border-color: #22c55e; }
+.idf-shift.is-swap { background: rgba(234,179,8,.32); border-color: #eab308; }
+.idf-shift.is-block { background: rgba(239,68,68,.30); border-color: #ef4444; }
+.idf-shift span {
+  position: absolute; left: .25rem; right: .25rem; top: .15rem;
+  font-size: .68rem; font-weight: 700; color: #f8fafc; text-shadow: 0 1px 2px #000;
+}
+.rack-shift-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .85rem; }
+body.tech #rack-shift-modal .ldaps-modal-head .btn,
+body.tech .rack-shift-actions button { min-height: 48px; font-size: 1.05rem; }
+body.tech .rack-shift-actions button { width: 100%; }
+body.tech .rack-drag-note { order: 3; font-size: 1rem; }
 
 .idf-row-shell { margin-bottom:1rem; overflow:hidden; }
 .idf-row-viewport {

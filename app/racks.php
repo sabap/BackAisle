@@ -87,6 +87,203 @@ function ba_slot_taken(array $occupants, int $pos, int $uh, string $face, ?int $
     return null;
 }
 
+/** UPS units fill the rack depth. Other gear uses the stored face. */
+function ba_device_slot_face(array $d): string {
+    $kind = strtolower(trim((string)($d['kind'] ?? 'ups')));
+    if ($kind === '' || $kind === 'ups') {
+        return 'both';
+    }
+    $face = strtolower(trim((string)($d['face'] ?? 'both')));
+    if (!in_array($face, ['front', 'rear', 'both'], true)) {
+        return 'both';
+    }
+    return $face;
+}
+
+function ba_rack_device_name(array $d): string {
+    $name = trim((string)($d['hostname'] ?? ''));
+    if ($name === '') {
+        $name = trim((string)($d['ip'] ?? ''));
+    }
+    if ($name === '') {
+        $name = 'That unit';
+    }
+    if (strlen($name) > 80) {
+        $name = substr($name, 0, 80);
+    }
+    return $name;
+}
+
+function ba_u_span_label(int $pos, int $uh): string {
+    $top = $pos + max(1, $uh) - 1;
+    if ($pos === $top) {
+        return 'U' . $pos;
+    }
+    return 'U' . $pos . ' through U' . $top;
+}
+
+/**
+ * Plan a drag to a new bottom U.
+ * Swap only when the other unit fits in the space being vacated and the two new spans do not still overlap.
+ *
+ * @return array{action:string,message:string,prompt:string,other_id:int,position_u:int}
+ */
+function ba_rack_shift_plan(array $devices, int $units, int $deviceId, int $pos): array {
+    $units = max(1, $units);
+    $blocked = static function (string $message, int $otherId = 0) use ($pos): array {
+        return [
+            'action' => 'blocked',
+            'message' => $message,
+            'prompt' => $message,
+            'other_id' => $otherId,
+            'position_u' => $pos,
+        ];
+    };
+    $self = null;
+    foreach ($devices as $d) {
+        if ((int)($d['id'] ?? 0) === $deviceId) {
+            $self = $d;
+            break;
+        }
+    }
+    if ($self === null || ($self['position_u'] ?? null) === null || $self['position_u'] === '') {
+        return $blocked('That unit is not on this rack.');
+    }
+    $uh = max(1, (int)($self['u_height'] ?? 1));
+    $cur = (int)$self['position_u'];
+    $face = ba_device_slot_face($self);
+    if ($pos < 1 || ($pos + $uh - 1) > $units) {
+        return $blocked('That position does not fit this rack.');
+    }
+    if ($pos === $cur) {
+        $label = ba_u_span_label($cur, $uh);
+        return [
+            'action' => 'same',
+            'message' => ba_rack_device_name($self) . ' is already at ' . $label . '.',
+            'prompt' => '',
+            'other_id' => 0,
+            'position_u' => $pos,
+        ];
+    }
+    $hits = [];
+    foreach ($devices as $d) {
+        if ((int)($d['id'] ?? 0) === $deviceId || ($d['position_u'] ?? null) === null || $d['position_u'] === '') {
+            continue;
+        }
+        if (!ba_faces_overlap($face, ba_device_slot_face($d))) {
+            continue;
+        }
+        if (!ba_u_ranges_overlap($pos, $uh, (int)$d['position_u'], max(1, (int)($d['u_height'] ?? 1)))) {
+            continue;
+        }
+        $hits[] = $d;
+    }
+    if (!$hits) {
+        $label = ba_u_span_label($pos, $uh);
+        return [
+            'action' => 'move',
+            'message' => 'Moved to ' . $label . '.',
+            'prompt' => '',
+            'other_id' => 0,
+            'position_u' => $pos,
+        ];
+    }
+    if (count($hits) === 1) {
+        $other = $hits[0];
+        $otherId = (int)$other['id'];
+        $oh = max(1, (int)($other['u_height'] ?? 1));
+        $otherPos = $cur;
+        $otherFace = ba_device_slot_face($other);
+        $name = ba_rack_device_name($other);
+        $fits = $otherPos >= 1 && ($otherPos + $oh - 1) <= $units;
+        $still = $fits && ba_faces_overlap($face, $otherFace) && ba_u_ranges_overlap($pos, $uh, $otherPos, $oh);
+        $third = false;
+        if ($fits && !$still) {
+            foreach ($devices as $d) {
+                $id = (int)($d['id'] ?? 0);
+                if ($id === $deviceId || $id === $otherId || ($d['position_u'] ?? null) === null || $d['position_u'] === '') {
+                    continue;
+                }
+                $df = ba_device_slot_face($d);
+                $dp = (int)$d['position_u'];
+                $dh = max(1, (int)($d['u_height'] ?? 1));
+                if (ba_faces_overlap($otherFace, $df) && ba_u_ranges_overlap($otherPos, $oh, $dp, $dh)) {
+                    $third = true;
+                    break;
+                }
+            }
+        }
+        if ($fits && !$still && !$third) {
+            return [
+                'action' => 'swap',
+                'message' => 'Traded places with ' . $name . '. This unit is now at ' . ba_u_span_label($pos, $uh) . '. ' . $name . ' is now at ' . ba_u_span_label($otherPos, $oh) . '.',
+                'prompt' => ba_u_span_label($pos, $uh) . ' is occupied by ' . $name . '. Trade places? ' . $name . ' moves to ' . ba_u_span_label($otherPos, $oh) . '.',
+                'other_id' => $otherId,
+                'position_u' => $pos,
+            ];
+        }
+        return $blocked(
+            ba_u_span_label($pos, $uh) . ' is occupied by ' . $name . '. That unit does not fit in the space this one is leaving, so nothing was moved.',
+            $otherId
+        );
+    }
+    $names = [];
+    foreach (array_slice($hits, 0, 3) as $d) {
+        $names[] = ba_rack_device_name($d);
+    }
+    if (count($names) === 2) {
+        $who = $names[0] . ' and ' . $names[1];
+    } else {
+        $who = $names[0] . ', ' . $names[1] . ', and ' . $names[2];
+    }
+    if (count($hits) > 3) {
+        $who .= ', and others';
+    }
+    return $blocked(ba_u_span_label($pos, $uh) . ' is occupied by ' . $who . '. Move one of those units first.');
+}
+
+/** Placement columns for one rack. Call this on a connection with no open result. */
+function ba_rack_shift_rows(PDO $db, int $rackId): array {
+    $st = $db->prepare('SELECT id, hostname, ip, position_u, u_height, face, kind FROM devices WHERE rack_id=?');
+    $st->execute([$rackId]);
+    $rows = [];
+    foreach ($st->fetchAll() ?: [] as $row) {
+        $rows[] = array_change_key_case($row, CASE_LOWER);
+    }
+    $st->closeCursor();
+    return $rows;
+}
+
+/** True when this unit shares a U with another unit on the same face. */
+function ba_rack_shift_conflicts(array $devices, int $deviceId): bool {
+    $self = null;
+    foreach ($devices as $d) {
+        if ((int)($d['id'] ?? 0) === $deviceId) {
+            $self = $d;
+            break;
+        }
+    }
+    if ($self === null || ($self['position_u'] ?? null) === null || $self['position_u'] === '') {
+        return true;
+    }
+    $pos = (int)$self['position_u'];
+    $uh = max(1, (int)($self['u_height'] ?? 1));
+    $face = ba_device_slot_face($self);
+    foreach ($devices as $d) {
+        $id = (int)($d['id'] ?? 0);
+        if ($id === $deviceId || ($d['position_u'] ?? null) === null || $d['position_u'] === '') {
+            continue;
+        }
+        if (!ba_faces_overlap($face, ba_device_slot_face($d))) {
+            continue;
+        }
+        if (ba_u_ranges_overlap($pos, $uh, (int)$d['position_u'], max(1, (int)($d['u_height'] ?? 1)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function ba_occupied_map(array $devices, string $face): array {
     $map = [];
     foreach ($devices as $d) {
@@ -160,6 +357,7 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
     $units = max(1, (int)$rack['u_height']);
     $occ = ba_occupied_map($devices, $face);
     $rackId = (int)$rack['id'];
+    $movable = $admin && !$compact;
     $cls = 'idf-elev' . ($compact ? ' idf-elev-row' : '');
     echo '<div class="idf-face">';
     if (!$compact) {
@@ -171,7 +369,8 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
         $mute = ($compact && $u % 2 === 0) ? ' mute' : '';
         echo '<div class="idf-u-tick'.$mute.'">'.$u.'</div>';
     }
-    echo '</div><div class="idf-bay" role="img" aria-label="'.h(ucfirst($face).' '.$rack['name']).'">';
+    $bayAttr = $movable ? ' data-units="'.$units.'"' : '';
+    echo '</div><div class="idf-bay" role="img" aria-label="'.h(ucfirst($face).' '.$rack['name']).'"'.$bayAttr.'>';
 
     for ($u = 1; $u <= $units; $u++) {
         if (!empty($occ[$u])) continue;
@@ -215,9 +414,15 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
         $href = $toDevice
             ? ba_href('/device?id='.(int)$d['id'])
             : ba_href('/rack?id='.$rackId.'&item='.(int)$d['id']);
-        echo '<a class="idf-dev kind-'.h($kind).$health.'" href="'.h($href).'" style="bottom:'.$bottom.'%;height:'.$h.'%" title="'.h($label.' · '.$uTxt.' · '.ba_kind_label($kind)).'">';
+        $moveAttr = '';
+        $moveClass = '';
+        if ($movable) {
+            $moveClass = ' idf-movable';
+            $moveAttr = ' draggable="false" data-move-id="'.(int)$d['id'].'" data-u="'.$pos.'" data-uh="'.$uh.'" data-face="'.h(ba_device_slot_face($d)).'" data-name="'.h(ba_rack_device_name($d)).'"';
+        }
+        echo '<a class="idf-dev kind-'.h($kind).$health.$moveClass.'" href="'.h($href).'"'.$moveAttr.' style="bottom:'.$bottom.'%;height:'.$h.'%" title="'.h($label.' · '.$uTxt.' · '.ba_kind_label($kind)).'">';
         $pic = ba_rack_face_picture($d, $face);
-        if ($pic !== '') echo '<img class="idf-dev-img" src="'.h($pic).'" alt="">';
+        if ($pic !== '') echo '<img class="idf-dev-img" src="'.h($pic).'" alt="" draggable="false">';
         echo '<span class="idf-dev-meta"><span class="idf-dev-name">'.h($label).'</span>';
         echo '<span class="idf-dev-u">'.$uTxt.'</span></span></a>';
     }
@@ -1476,6 +1681,305 @@ function ba_render_idf_floor(PDO $db, int $groupId, array $devices, bool $admin)
     ba_card_close();
 }
 
+function ba_rack_shift_script(): void {
+    echo <<<'JS'
+<script>
+(function () {
+  var root = document.querySelector(".idf-detail-grid");
+  var modal = document.getElementById("rack-shift-modal");
+  var form = document.getElementById("rack-shift-form");
+  var title = document.getElementById("rack-shift-title");
+  var text = document.getElementById("rack-shift-text");
+  var go = document.getElementById("rack-shift-go");
+  if (!root || !modal || !form || !title || !text || !go) return;
+  var suppressClick = false;
+  var drag = null;
+  var pending = null;
+
+  function catalog() {
+    var map = {};
+    root.querySelectorAll(".idf-movable").forEach(function (el) {
+      var id = parseInt(el.getAttribute("data-move-id") || "0", 10);
+      if (!id || map[id]) return;
+      map[id] = {
+        id: id,
+        u: parseInt(el.getAttribute("data-u") || "0", 10),
+        uh: Math.max(1, parseInt(el.getAttribute("data-uh") || "1", 10)),
+        face: el.getAttribute("data-face") || "both",
+        name: el.getAttribute("data-name") || "That unit"
+      };
+    });
+    var list = [];
+    Object.keys(map).forEach(function (key) { list.push(map[key]); });
+    return list;
+  }
+
+  function facesOverlap(a, b) {
+    return a === "both" || b === "both" || a === b;
+  }
+
+  function rangesOverlap(a0, ah, b0, bh) {
+    return a0 < (b0 + bh) && b0 < (a0 + ah);
+  }
+
+  function spanLabel(pos, uh) {
+    var top = pos + uh - 1;
+    return pos === top ? ("U" + pos) : ("U" + pos + " through U" + top);
+  }
+
+  function planFor(list, units, id, pos) {
+    var self = null;
+    list.forEach(function (d) { if (d.id === id) self = d; });
+    if (!self) {
+      return { action: "blocked", prompt: "That unit is not on this rack.", other_id: 0, position_u: pos, id: id };
+    }
+    if (pos < 1 || (pos + self.uh - 1) > units) {
+      return { action: "blocked", prompt: "That position does not fit this rack.", other_id: 0, position_u: pos, id: id };
+    }
+    if (pos === self.u) {
+      return { action: "same", prompt: "", other_id: 0, position_u: pos, id: id };
+    }
+    var hits = [];
+    list.forEach(function (d) {
+      if (d.id === id) return;
+      if (!facesOverlap(self.face, d.face)) return;
+      if (!rangesOverlap(pos, self.uh, d.u, d.uh)) return;
+      hits.push(d);
+    });
+    if (!hits.length) {
+      return { action: "move", prompt: "", other_id: 0, position_u: pos, id: id };
+    }
+    if (hits.length === 1) {
+      var other = hits[0];
+      var otherPos = self.u;
+      var fits = otherPos >= 1 && (otherPos + other.uh - 1) <= units;
+      var still = fits && facesOverlap(self.face, other.face) && rangesOverlap(pos, self.uh, otherPos, other.uh);
+      var third = false;
+      if (fits && !still) {
+        list.forEach(function (d) {
+          if (third || d.id === id || d.id === other.id) return;
+          if (facesOverlap(other.face, d.face) && rangesOverlap(otherPos, other.uh, d.u, d.uh)) third = true;
+        });
+      }
+      if (fits && !still && !third) {
+        return {
+          action: "swap",
+          prompt: spanLabel(pos, self.uh) + " is occupied by " + other.name + ". Trade places? " + other.name + " moves to " + spanLabel(otherPos, other.uh) + ".",
+          other_id: other.id,
+          position_u: pos,
+          id: id
+        };
+      }
+      return {
+        action: "blocked",
+        prompt: spanLabel(pos, self.uh) + " is occupied by " + other.name + ". That unit does not fit in the space this one is leaving, so nothing was moved.",
+        other_id: other.id,
+        position_u: pos,
+        id: id
+      };
+    }
+    var names = hits.slice(0, 3).map(function (d) { return d.name; });
+    var who = names.length === 2 ? (names[0] + " and " + names[1]) : (names[0] + ", " + names[1] + ", and " + names[2]);
+    if (hits.length > 3) who += ", and others";
+    return {
+      action: "blocked",
+      prompt: spanLabel(pos, self.uh) + " is occupied by " + who + ". Move one of those units first.",
+      other_id: 0,
+      position_u: pos,
+      id: id
+    };
+  }
+
+  function clearVisual() {
+    root.querySelectorAll(".idf-shift").forEach(function (node) { node.remove(); });
+    root.querySelectorAll(".idf-movable").forEach(function (node) {
+      node.classList.remove("is-dragging", "is-free-target", "is-swap-target", "is-block-target");
+      node.style.transform = "";
+    });
+    drag = null;
+  }
+
+  function baysFor(id) {
+    var found = [];
+    root.querySelectorAll(".idf-movable").forEach(function (el) {
+      if (parseInt(el.getAttribute("data-move-id") || "0", 10) !== id) return;
+      var bay = el.closest(".idf-bay");
+      if (bay && found.indexOf(bay) < 0) found.push(bay);
+    });
+    return found;
+  }
+
+  function showPreview(id, uh, pos, units, kind, label) {
+    baysFor(id).forEach(function (bay) {
+      var mark = bay.querySelector(".idf-shift");
+      if (!mark) {
+        mark = document.createElement("div");
+        mark.className = "idf-shift";
+        mark.appendChild(document.createElement("span"));
+        bay.appendChild(mark);
+      }
+      mark.className = "idf-shift is-" + kind;
+      mark.style.bottom = (((pos - 1) / units) * 100) + "%";
+      mark.style.height = ((uh / units) * 100) + "%";
+      var caption = mark.querySelector("span");
+      if (caption) caption.textContent = label;
+    });
+  }
+
+  function bottomU(bay, clientY, offsetFromBottom, uh, units) {
+    var rect = bay.getBoundingClientRect();
+    var height = rect.height || 1;
+    var deviceBottom = (rect.bottom - clientY) - offsetFromBottom;
+    var pos = Math.round((deviceBottom / height) * units) + 1;
+    if (pos < 1) pos = 1;
+    var max = units - uh + 1;
+    if (pos > max) pos = max;
+    return pos;
+  }
+
+  function hideModal() {
+    modal.hidden = true;
+    modal.setAttribute("aria-hidden", "true");
+    pending = null;
+  }
+
+  function openModal(plan) {
+    pending = plan;
+    title.textContent = plan.action === "swap" ? "Trade places?" : "That U is occupied";
+    text.textContent = plan.prompt;
+    go.hidden = plan.action !== "swap";
+    modal.hidden = false;
+    modal.setAttribute("aria-hidden", "false");
+    var focus = plan.action === "swap" ? go : modal.querySelector(".ldaps-modal-head [data-close-modal]");
+    if (focus) focus.focus();
+  }
+
+  function submitPlan(plan) {
+    form.querySelector("[name=act]").value = plan.action === "swap" ? "swap_u" : "move_u";
+    form.querySelector("[name=device_id]").value = String(plan.id);
+    form.querySelector("[name=position_u]").value = String(plan.position_u);
+    form.querySelector("[name=other_id]").value = String(plan.other_id || 0);
+    form.submit();
+  }
+
+  root.querySelectorAll(".idf-movable").forEach(function (el) {
+    var active = false;
+    var dragging = false;
+    var pointerId = 0;
+    var startX = 0;
+    var startY = 0;
+    var offsetFromBottom = 0;
+
+    el.addEventListener("pointerdown", function (e) {
+      if (e.button !== undefined && e.button !== 0) return;
+      if (!modal.hidden) return;
+      suppressClick = false;
+      active = true;
+      dragging = false;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      offsetFromBottom = el.getBoundingClientRect().bottom - e.clientY;
+    });
+
+    el.addEventListener("pointermove", function (e) {
+      if (!active || e.pointerId !== pointerId) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (!dragging) {
+        if ((dx * dx + dy * dy) < 64) return;
+        dragging = true;
+        suppressClick = true;
+        try { el.setPointerCapture(pointerId); } catch (err) {}
+        var id = parseInt(el.getAttribute("data-move-id") || "0", 10);
+        drag = { id: id, plan: null };
+        root.querySelectorAll(".idf-movable").forEach(function (node) {
+          if (parseInt(node.getAttribute("data-move-id") || "0", 10) === id) node.classList.add("is-dragging");
+        });
+      }
+      e.preventDefault();
+      var bay = el.closest(".idf-bay");
+      if (!bay || !drag) return;
+      var units = parseInt(bay.getAttribute("data-units") || "1", 10);
+      var uh = Math.max(1, parseInt(el.getAttribute("data-uh") || "1", 10));
+      var pos = bottomU(bay, e.clientY, offsetFromBottom, uh, units);
+      var plan = planFor(catalog(), units, drag.id, pos);
+      drag.plan = plan;
+      var kind = "block";
+      var label = "Occupied";
+      if (plan.action === "move" || plan.action === "same") {
+        kind = "free";
+        label = spanLabel(pos, uh);
+      } else if (plan.action === "swap") {
+        kind = "swap";
+        label = "Trade";
+      }
+      showPreview(drag.id, uh, pos, units, kind, label);
+      root.querySelectorAll(".idf-movable.is-dragging").forEach(function (node) {
+        node.classList.remove("is-free-target", "is-swap-target", "is-block-target");
+        node.classList.add(kind === "free" ? "is-free-target" : (kind === "swap" ? "is-swap-target" : "is-block-target"));
+      });
+      el.style.transform = "translateY(" + (e.clientY - startY) + "px)";
+    });
+
+    function finish(e) {
+      if (!active || (e && e.pointerId !== undefined && e.pointerId !== pointerId)) return;
+      var was = dragging;
+      var plan = drag && drag.plan;
+      active = false;
+      dragging = false;
+      if (!was) {
+        drag = null;
+        return;
+      }
+      if (!plan || plan.action === "same") {
+        clearVisual();
+        return;
+      }
+      if (plan.action === "move") {
+        submitPlan(plan);
+        return;
+      }
+      openModal(plan);
+    }
+
+    el.addEventListener("pointerup", finish);
+    el.addEventListener("pointercancel", function (e) {
+      if (!active || e.pointerId !== pointerId) return;
+      active = false;
+      dragging = false;
+      clearVisual();
+      hideModal();
+    });
+    el.addEventListener("click", function (e) {
+      if (!suppressClick) return;
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClick = false;
+    });
+  });
+
+  go.addEventListener("click", function () {
+    if (!pending || pending.action !== "swap") return;
+    submitPlan(pending);
+  });
+  modal.addEventListener("click", function (e) {
+    if (e.target.closest("#rack-shift-go")) return;
+    if (e.target.closest("[data-close-modal]")) {
+      clearVisual();
+      pending = null;
+    }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || modal.hidden) return;
+    clearVisual();
+    pending = null;
+  });
+})();
+</script>
+JS;
+}
+
 function page_rack(PDO $db, array $user): void {
     $admin = ba_editor($user, 'edit_infrastructure');
     $id = (int)($_GET['id'] ?? 0);
@@ -1486,6 +1990,7 @@ function page_rack(PDO $db, array $user): void {
         return;
     }
     $msg = '';
+    $msgErr = false;
     $focusU = isset($_GET['u']) ? (int)$_GET['u'] : 0;
     $focusFace = $_GET['face'] ?? 'front';
     if (!in_array($focusFace, ['front', 'rear', 'both'], true)) $focusFace = 'front';
@@ -1581,6 +2086,91 @@ function page_rack(PDO $db, array $user): void {
                 ba_audit($db, 'add_rack_item', 'device', (string)$did, $kind.' U'.$pos);
                 $msg = ba_kind_label($kind).' added at U'.$pos;
                 $focusU = 0;
+            } elseif ($act === 'move_u' || $act === 'swap_u') {
+                $did = (int)($_POST['device_id'] ?? 0);
+                $pos = (int)($_POST['position_u'] ?? 0);
+                $other = (int)($_POST['other_id'] ?? 0);
+                $plan = ba_rack_shift_plan($occupants, (int)$rack['u_height'], $did, $pos);
+                if ($plan['action'] === 'same') {
+                    $msg = $plan['message'];
+                } elseif ($act === 'move_u' && $plan['action'] === 'move') {
+                    $db->beginTransaction();
+                    try {
+                        $fresh = ba_rack_shift_plan(ba_rack_shift_rows($db, $id), (int)$rack['u_height'], $did, $pos);
+                        if ($fresh['action'] !== 'move') {
+                            throw new RuntimeException('That position was taken before this move finished. Nothing was moved.');
+                        }
+                        $db->prepare('UPDATE devices SET position_u=?, on_floor=0, updated_at=datetime(\'now\') WHERE id=? AND rack_id=?')
+                            ->execute([$pos, $did, $id]);
+                        $rows = ba_rack_shift_rows($db, $id);
+                        $got = null;
+                        foreach ($rows as $row) {
+                            if ((int)$row['id'] === $did) {
+                                $got = (int)$row['position_u'];
+                                break;
+                            }
+                        }
+                        if ($got !== $pos) {
+                            throw new RuntimeException('That unit is not on this rack.');
+                        }
+                        if (ba_rack_shift_conflicts($rows, $did)) {
+                            throw new RuntimeException('That position was taken before this move finished. Nothing was moved.');
+                        }
+                        $db->commit();
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                        throw $e;
+                    }
+                    ba_audit($db, 'move_device', 'device', (string)$did, 'rack '.$id.' U'.$pos);
+                    $msg = $plan['message'];
+                    $focusU = 0;
+                } elseif ($act === 'swap_u' && $plan['action'] === 'swap' && (int)$plan['other_id'] === $other && $other > 0) {
+                    $db->beginTransaction();
+                    try {
+                        $rows = ba_rack_shift_rows($db, $id);
+                        $fresh = ba_rack_shift_plan($rows, (int)$rack['u_height'], $did, $pos);
+                        if ($fresh['action'] !== 'swap' || (int)$fresh['other_id'] !== $other) {
+                            throw new RuntimeException('That position was taken before this move finished. Nothing was moved.');
+                        }
+                        $cur = 0;
+                        foreach ($rows as $row) {
+                            if ((int)$row['id'] === $did) {
+                                $cur = (int)$row['position_u'];
+                                break;
+                            }
+                        }
+                        $upd = $db->prepare('UPDATE devices SET position_u=?, on_floor=0, updated_at=datetime(\'now\') WHERE id=? AND rack_id=?');
+                        $upd->execute([$pos, $did, $id]);
+                        $upd->execute([$cur, $other, $id]);
+                        $rows = ba_rack_shift_rows($db, $id);
+                        $got = [];
+                        foreach ($rows as $row) {
+                            $got[(int)$row['id']] = (int)$row['position_u'];
+                        }
+                        if (($got[$did] ?? -1) !== $pos || ($got[$other] ?? -1) !== $cur) {
+                            throw new RuntimeException('That unit is not on this rack.');
+                        }
+                        if (ba_rack_shift_conflicts($rows, $did) || ba_rack_shift_conflicts($rows, $other)) {
+                            throw new RuntimeException('That position was taken before this move finished. Nothing was moved.');
+                        }
+                        $db->commit();
+                    } catch (Throwable $e) {
+                        if ($db->inTransaction()) {
+                            $db->rollBack();
+                        }
+                        throw $e;
+                    }
+                    ba_audit($db, 'move_device', 'device', (string)$did, 'rack '.$id.' U'.$pos.' swap '.$other);
+                    $msg = $plan['message'];
+                    $focusU = 0;
+                } else {
+                    $msgErr = true;
+                    $msg = ($plan['action'] === 'blocked' || $plan['action'] === 'same')
+                        ? $plan['message']
+                        : 'Nothing was moved. Drag the unit again.';
+                }
             } elseif ($act === 'unplace') {
                 $did = (int)$_POST['device_id'];
                 $db->prepare('UPDATE devices SET rack_id=NULL, position_u=NULL, rack=NULL, on_floor=0, updated_at=datetime(\'now\') WHERE id=? AND rack_id=?')
@@ -1607,6 +2197,7 @@ function page_rack(PDO $db, array $user): void {
             }
         } catch (Throwable $e) {
             $msg = $e->getMessage();
+            $msgErr = true;
         }
         $rack = ba_rack($db, $id) ?: $rack;
     }
@@ -1645,7 +2236,7 @@ function page_rack(PDO $db, array $user): void {
     usort($sorted, fn($a, $b) => ((int)($b['position_u'] ?? 0)) <=> ((int)($a['position_u'] ?? 0)));
 
     ba_layout_start('Rack: '.$rack['name'], 'idfs');
-    if ($msg) echo '<div class="flash">'.h($msg).'</div>';
+    if ($msg) echo '<div class="flash'.($msgErr ? ' err' : '').'">'.h($msg).'</div>';
     ?>
     <div class="idf-cab-head">
       <div>
@@ -1670,6 +2261,10 @@ function page_rack(PDO $db, array $user): void {
         <?php endif; ?>
       </div>
     </div>
+
+    <?php if ($admin): ?>
+    <p class="muted rack-drag-note">Drag a unit to another U. A click still opens that unit. An occupied position asks before anything moves.</p>
+    <?php endif; ?>
 
     <div class="idf-detail-grid">
       <div class="card idf-col">
@@ -1833,6 +2428,25 @@ function page_rack(PDO $db, array $user): void {
       </form>
       <?php ba_users_modal_close(); ?>
     </div>
+    <div id="rack-shift-modal" class="ldaps-modal" hidden aria-hidden="true">
+      <div class="ldaps-modal-backdrop" data-close-modal></div>
+      <div class="ldaps-modal-panel" role="dialog" aria-modal="true" aria-labelledby="rack-shift-title">
+        <div class="ldaps-modal-head"><h3 id="rack-shift-title">That U is occupied</h3>
+          <button type="button" class="btn" data-close-modal>Close</button></div>
+        <p id="rack-shift-text"></p>
+        <div class="rack-shift-actions">
+          <button type="button" id="rack-shift-go">Trade places</button>
+          <button type="button" class="btn" data-close-modal>Leave it here</button>
+        </div>
+      </div>
+    </div>
+    <form id="rack-shift-form" method="post" hidden>
+      <input type="hidden" name="act" value="move_u">
+      <input type="hidden" name="device_id" value="">
+      <input type="hidden" name="position_u" value="">
+      <input type="hidden" name="other_id" value="">
+    </form>
+    <?php ba_rack_shift_script(); ?>
     <?php endif; ?>
     <?php
     ba_layout_end();
