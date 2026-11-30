@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.125] - 2026-11-30
+
+- Dashboard, IDFs, UPS Fleet, Batteries, and Climate ask SQL Server for the newest sample with a direct read. The temperature value is the newest row that has a temperature. SQLite keeps the lookup it already used.
+- Two indexes on the sample history support those reads. One is device and time. The other is the same key for rows that have a temperature. A missing index is built in a separate process, so a page timeout does not undo the build. The first open after this update can still wait while SQL Server builds the indexes. A timing line with route /sample-index is that build.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.124] - 2026-11-30
 
 - A page that takes longer than half a second writes a timing line. The line names the page and the steps that ran. It leaves out device names, addresses, and row data. A faster page writes nothing.

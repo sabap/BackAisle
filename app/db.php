@@ -147,8 +147,259 @@ function ba_schema_rev_read(PDO $pdo): ?string
     }
 }
 
+function ba_sample_index_lock_path(): string
+{
+    return BA_ROOT . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'tmp' . DIRECTORY_SEPARATOR . 'sample_index.lock';
+}
+
+function ba_sample_index_clear_lock(): void
+{
+    $path = ba_sample_index_lock_path();
+    if (is_file($path)) {
+        @unlink($path);
+    }
+}
+
+function ba_sample_index_mark_fail(): void
+{
+    $path = ba_sample_index_lock_path();
+    $dir = dirname($path);
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+        return;
+    }
+    @file_put_contents($path, 'fail');
+}
+
+/** Null when the samples table cannot be read yet. Otherwise the missing index names. */
+function ba_sample_indexes_missing(PDO $db): ?array
+{
+    $want = ['ix_samples_dev_ts', 'ix_samples_climate'];
+    try {
+        if (ba_db_driver() === 'sqlsrv') {
+            $exists = $db->query("SELECT OBJECT_ID(N'samples')");
+            $id = $exists instanceof PDOStatement ? $exists->fetchColumn() : false;
+            if ($exists instanceof PDOStatement) {
+                $exists->closeCursor();
+            }
+            if ($id === false || $id === null || $id === '') {
+                return null;
+            }
+            $st = $db->query("SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID(N'samples') AND name IS NOT NULL");
+        } else {
+            $exists = $db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='samples'");
+            $id = $exists instanceof PDOStatement ? $exists->fetchColumn() : false;
+            if ($exists instanceof PDOStatement) {
+                $exists->closeCursor();
+            }
+            if ($id === false || $id === null) {
+                return null;
+            }
+            $st = $db->query("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='samples'");
+        }
+        if (!$st instanceof PDOStatement) {
+            return null;
+        }
+        $have = [];
+        foreach ($st->fetchAll() as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $row = array_change_key_case($row, CASE_LOWER);
+            $name = (string)($row['name'] ?? '');
+            if ($name !== '') {
+                $have[$name] = true;
+            }
+        }
+        $st->closeCursor();
+    } catch (Throwable $e) {
+        return null;
+    }
+    $missing = [];
+    foreach ($want as $name) {
+        if (!isset($have[$name])) {
+            $missing[] = $name;
+        }
+    }
+    return $missing;
+}
+
+function ba_sample_index_sql(string $name, string $driver): ?string
+{
+    if ($driver === 'sqlsrv') {
+        if ($name === 'ix_samples_dev_ts') {
+            return "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_samples_dev_ts' AND object_id = OBJECT_ID(N'samples')) "
+                . 'CREATE INDEX ix_samples_dev_ts ON samples(device_id, ts)';
+        }
+        if ($name === 'ix_samples_climate') {
+            return "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_samples_climate' AND object_id = OBJECT_ID(N'samples')) "
+                . 'CREATE INDEX ix_samples_climate ON samples(device_id, ts) WHERE temp_f IS NOT NULL';
+        }
+        return null;
+    }
+    if ($name === 'ix_samples_dev_ts') {
+        return 'CREATE INDEX IF NOT EXISTS ix_samples_dev_ts ON samples(device_id, ts)';
+    }
+    if ($name === 'ix_samples_climate') {
+        return 'CREATE INDEX IF NOT EXISTS ix_samples_climate ON samples(device_id, ts) WHERE temp_f IS NOT NULL';
+    }
+    return null;
+}
+
+function ba_php_cli(): ?string
+{
+    $cands = [];
+    $bin = defined('PHP_BINARY') ? (string)PHP_BINARY : '';
+    if ($bin !== '') {
+        if (preg_match('/php\.exe$/i', $bin)) {
+            $cands[] = $bin;
+        }
+        $cands[] = dirname($bin) . DIRECTORY_SEPARATOR . 'php.exe';
+    }
+    $cands[] = 'C:\\PHP\\php.exe';
+    foreach ($cands as $path) {
+        if ($path === '' || !is_file($path)) {
+            continue;
+        }
+        $size = @filesize($path);
+        if ($size !== false && $size >= 2048) {
+            return $path;
+        }
+    }
+    return null;
+}
+
+/** True when a builder is already running or a new one was started. */
+function ba_sample_index_spawn(): bool
+{
+    $path = ba_sample_index_lock_path();
+    $dir = dirname($path);
+    if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+        return false;
+    }
+    if (is_file($path)) {
+        $age = time() - (int)@filemtime($path);
+        $body = (string)@file_get_contents($path);
+        $wait = str_starts_with($body, 'fail') ? 600 : 2700;
+        if ($age >= 0 && $age < $wait) {
+            return true;
+        }
+        @unlink($path);
+    }
+    $php = ba_php_cli();
+    $script = BA_ROOT . DIRECTORY_SEPARATOR . 'app' . DIRECTORY_SEPARATOR . 'sample_index_cli.php';
+    if ($php === null || !is_file($script)) {
+        return false;
+    }
+    $fh = @fopen($path, 'x');
+    if ($fh === false) {
+        return true;
+    }
+    fwrite($fh, 'run');
+    fclose($fh);
+    $ini = BA_ROOT . DIRECTORY_SEPARATOR . 'php.ini';
+    $args = escapeshellarg($php);
+    if (is_file($ini)) {
+        $args .= ' -c ' . escapeshellarg($ini);
+    }
+    $args .= ' ' . escapeshellarg($script);
+    // start returns at once. The page request must not own CREATE INDEX:
+    // IIS requestTimeout kills the page and SQL Server rolls the build back.
+    $proc = @popen('cmd.exe /c start "" /b ' . $args, 'r');
+    if (is_resource($proc)) {
+        pclose($proc);
+        return true;
+    }
+    ba_sample_index_mark_fail();
+    return false;
+}
+
+function ba_sample_index_build(PDO $db): void
+{
+    $missing = ba_sample_indexes_missing($db);
+    if ($missing === null || $missing === []) {
+        return;
+    }
+    $timed = function_exists('ba_diag_begin');
+    if ($timed) {
+        ba_diag_begin('sample_index');
+    }
+    try {
+        if (ba_db_driver() === 'sqlsrv') {
+            try {
+                $db->exec('SET ANSI_NULLS ON');
+            } catch (Throwable $e) {
+            }
+            try {
+                $db->exec('SET QUOTED_IDENTIFIER ON');
+            } catch (Throwable $e) {
+            }
+            try {
+                $db->exec('SET LOCK_TIMEOUT 120000');
+            } catch (Throwable $e) {
+            }
+        }
+        foreach ($missing as $name) {
+            $sql = ba_sample_index_sql($name, ba_db_driver());
+            if ($sql === null) {
+                continue;
+            }
+            try {
+                $db->exec($sql);
+            } catch (Throwable $e) {
+                // A second builder can lose the race. The catalog check decides.
+            }
+        }
+    } finally {
+        if (ba_db_driver() === 'sqlsrv') {
+            try {
+                $db->exec('SET LOCK_TIMEOUT -1');
+            } catch (Throwable $e) {
+            }
+        }
+        if ($timed) {
+            ba_diag_end('sample_index');
+        }
+    }
+}
+
+function ba_ensure_sample_indexes(PDO $db): void
+{
+    static $ready = false;
+    if ($ready) {
+        return;
+    }
+    $missing = ba_sample_indexes_missing($db);
+    if ($missing === null) {
+        return;
+    }
+    if ($missing === []) {
+        ba_sample_index_clear_lock();
+        $ready = true;
+        return;
+    }
+    $inline = (defined('BA_SAMPLE_INDEX_BUILD') && BA_SAMPLE_INDEX_BUILD) || ba_db_driver() !== 'sqlsrv';
+    if (!$inline) {
+        if (ba_sample_index_spawn()) {
+            return;
+        }
+        @set_time_limit(0);
+        @ignore_user_abort(true);
+    }
+    ba_sample_index_build($db);
+    $left = ba_sample_indexes_missing($db);
+    if ($left === []) {
+        ba_sample_index_clear_lock();
+        $ready = true;
+        return;
+    }
+    if ($left !== null) {
+        ba_sample_index_mark_fail();
+    }
+}
+
 function ba_db_ensure(PDO $pdo): void
 {
+    ba_ensure_sample_indexes($pdo);
     $ready = function_exists('ba_ensure_access_schema')
         && function_exists('ba_ensure_webcred_schema')
         && function_exists('ba_ensure_snmp_schema')

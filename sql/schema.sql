@@ -110,6 +110,9 @@ GO
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'ix_samples_dev_ts')
 CREATE INDEX ix_samples_dev_ts ON samples(device_id, ts);
 GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_samples_climate' AND object_id = OBJECT_ID(N'samples'))
+CREATE INDEX ix_samples_climate ON samples(device_id, ts) WHERE temp_f IS NOT NULL;
+GO
 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'samples_hourly')
 CREATE TABLE samples_hourly (
   device_id INT NOT NULL,

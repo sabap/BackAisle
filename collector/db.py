@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS samples (
   FOREIGN KEY (device_id) REFERENCES devices(id)
 );
 CREATE INDEX IF NOT EXISTS ix_samples_dev_ts ON samples(device_id, ts);
+CREATE INDEX IF NOT EXISTS ix_samples_climate ON samples(device_id, ts) WHERE temp_f IS NOT NULL;
 CREATE TABLE IF NOT EXISTS samples_hourly (
   device_id INTEGER NOT NULL,
   hour_ts TEXT NOT NULL,
@@ -683,6 +684,8 @@ def init_db(con=None):
             "IF NOT EXISTS (SELECT 1 FROM power_vendors WHERE code='cyberpower') INSERT INTO power_vendors (code, name, apply_config, enforce_firmware, set_battery_date) VALUES ('cyberpower','CyberPower',0,0,0)",
             "UPDATE events SET source='trap' WHERE source IS NULL AND code='snmp_trap'",
             "UPDATE events SET source='poll' WHERE source IS NULL AND code IN ('poll_timeout','poll_fail')",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_samples_dev_ts' AND object_id=OBJECT_ID(N'samples')) CREATE INDEX ix_samples_dev_ts ON samples(device_id, ts)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_samples_climate' AND object_id=OBJECT_ID(N'samples')) CREATE INDEX ix_samples_climate ON samples(device_id, ts) WHERE temp_f IS NOT NULL",
         ):
             try:
                 con.execute(stmt)

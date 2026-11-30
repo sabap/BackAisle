@@ -14,6 +14,7 @@ const BA_DIAG_SPANS = [
     'device_list',
     'chart_hourly',
     'chart_samples',
+    'sample_index',
 ];
 
 function ba_diag_boot(): void

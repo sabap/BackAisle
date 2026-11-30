@@ -1,13 +1,42 @@
 <?php
 declare(strict_types=1);
 
-function ba_latest_join(): string {
-    return <<<SQL
+function ba_latest_join(): string
+{
+    return ba_latest_join_sql(ba_db_driver());
+}
+
+/** SQLite keeps the correlated lookup. SQL Server uses OUTER APPLY so it can seek. */
+function ba_latest_join_sql(string $driver): string
+{
+    $select = <<<SQL
 SELECT d.*, p.comm_state, p.last_success, p.last_attempt, p.consecutive_failures, p.last_error, p.last_trap,
       s.output_status, s.battery_status, s.capacity_pct, s.runtime_min, s.load_pct, s.input_voltage, s.output_voltage,
       s.temp_f, s.humidity_pct, s.on_battery, s.sensor_present AS sample_sensor, s.ts AS sample_ts, s.power_w,
       c.temp_f AS climate_temp, c.humidity_pct AS climate_hum, c.sensor_present AS climate_sensor,
       g.name AS group_name, g.id AS gid
+SQL;
+    if ($driver === 'sqlsrv') {
+        return $select . "\n" . <<<SQL
+      FROM devices d
+      LEFT JOIN groups g ON g.id = d.group_id
+      LEFT JOIN poll_state p ON p.device_id = d.id
+      OUTER APPLY (
+        SELECT TOP 1 output_status, battery_status, capacity_pct, runtime_min, load_pct, input_voltage, output_voltage,
+               temp_f, humidity_pct, on_battery, sensor_present, ts, power_w
+        FROM samples
+        WHERE device_id = d.id
+        ORDER BY ts DESC
+      ) s
+      OUTER APPLY (
+        SELECT TOP 1 temp_f, humidity_pct, sensor_present
+        FROM samples
+        WHERE device_id = d.id AND temp_f IS NOT NULL
+        ORDER BY ts DESC
+      ) c
+SQL;
+    }
+    return $select . "\n" . <<<SQL
       FROM devices d
       LEFT JOIN groups g ON g.id = d.group_id
       LEFT JOIN poll_state p ON p.device_id = d.id
