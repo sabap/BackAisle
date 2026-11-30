@@ -496,7 +496,9 @@ function ba_idf_closet_devices(PDO $db, int $groupId): array {
     $sql = ba_latest_join()
         . ' WHERE (d.group_id=? OR d.rack_id IN (SELECT id FROM racks WHERE group_id=?))'
         . ' AND (d.decommissioned_at IS NULL OR d.decommissioned_at=?)';
-    return ba_idf_fetch($db, $sql, [$groupId, $groupId, '']);
+    return ba_diag_call('latest_sample', static function () use ($db, $sql, $groupId) {
+        return ba_idf_fetch($db, $sql, [$groupId, $groupId, '']);
+    });
 }
 
 function ba_idf_fetch(PDO $db, string $sql, array $params): array {

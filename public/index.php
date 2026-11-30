@@ -24,9 +24,12 @@ require __DIR__ . '/../app/update.php';
 require __DIR__ . '/../app/users_page.php';
 require __DIR__ . '/../app/model_profile.php';
 require __DIR__ . '/../app/notify.php';
+require __DIR__ . '/../app/diag.php';
 
 try {
+ba_diag_boot();
 $path = function_exists('ba_request_path') ? ba_request_path() : (rtrim((string)parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), '/') ?: '/');
+ba_diag_route($path);
 
 if (!ba_is_installed() && $path !== '/setup' && !str_starts_with($path, '/setup')) {
     header('Location: /setup.php');
@@ -41,6 +44,7 @@ try {
     echo 'BackAisle database is not ready.';
     exit;
 }
+ba_diag_use_db($db);
 
 if ($path === '/login') {
     page_login($db);
@@ -58,11 +62,13 @@ if ($path === '/api/health') {
     exit;
 }
 
-try {
-    BackAisleUpdate::applyPendingReplacements();
-} catch (Throwable $e) {
-    // next request retries
-}
+ba_diag_call('pending_updates', static function (): void {
+    try {
+        BackAisleUpdate::applyPendingReplacements();
+    } catch (Throwable $e) {
+        // next request retries
+    }
+});
 
 $user = ba_require_login();
 
@@ -108,6 +114,11 @@ switch ($path) {
         break;
     case '/account':
         page_account($db, $user);
+        break;
+    case '/admin/support-bundle':
+        ba_require_admin();
+        ba_audit($db, 'support_bundle', 'system', null, 'download');
+        ba_diag_send_bundle($db);
         break;
     case '/admin/backup-download':
         ba_require_admin();

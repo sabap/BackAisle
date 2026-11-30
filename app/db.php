@@ -195,25 +195,43 @@ function ba_db(bool $reconnect = false): PDO {
     if ($pdo instanceof PDO) {
         return $pdo;
     }
-    $cfg = ba_config();
-    $db = $cfg['db'] ?? ['driver' => 'sqlite', 'path' => BA_DB];
-    if (ba_db_driver() === 'sqlsrv') {
-        $pdo = ba_connect_sqlserver($db, true);
+    $timed = function_exists('ba_diag_begin');
+    if ($timed) {
+        ba_diag_begin('database');
+    }
+    try {
+        $cfg = ba_config();
+        $db = $cfg['db'] ?? ['driver' => 'sqlite', 'path' => BA_DB];
+        if (ba_db_driver() === 'sqlsrv') {
+            $pdo = ba_connect_sqlserver($db, true);
+        } else {
+            $path = (string)($db['path'] ?? BA_DB);
+            if (!is_file($path)) {
+                throw new RuntimeException('Database not initialized. Run setup.php or collector seed first.');
+            }
+            $pdo = new BaPdo('sqlite:' . $path, null, null, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ]);
+            $pdo->exec('PRAGMA journal_mode=WAL');
+            $pdo->exec('PRAGMA foreign_keys=ON');
+            $pdo->exec('PRAGMA busy_timeout=30000');
+        }
+    } finally {
+        if ($timed) {
+            ba_diag_end('database');
+        }
+    }
+    if ($timed) {
+        ba_diag_begin('schema');
+    }
+    try {
         ba_db_ensure($pdo);
-        return $pdo;
+    } finally {
+        if ($timed) {
+            ba_diag_end('schema');
+        }
     }
-    $path = (string)($db['path'] ?? BA_DB);
-    if (!is_file($path)) {
-        throw new RuntimeException('Database not initialized. Run setup.php or collector seed first.');
-    }
-    $pdo = new BaPdo('sqlite:' . $path, null, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    ]);
-    $pdo->exec('PRAGMA journal_mode=WAL');
-    $pdo->exec('PRAGMA foreign_keys=ON');
-    $pdo->exec('PRAGMA busy_timeout=30000');
-    ba_db_ensure($pdo);
     return $pdo;
 }
 

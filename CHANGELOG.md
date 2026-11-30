@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.124] - 2026-11-30
+
+- A page that takes longer than half a second writes a timing line. The line names the page and the steps that ran. It leaves out device names, addresses, and row data. A faster page writes nothing.
+- Admin has Detailed timing. While it is on, every signed-in page writes a timing line. Turn it off after the slow page has been opened once.
+- Admin can download a support bundle. The bundle has the version, the database type, row counts, index names, the timing log, and a shortened error log. Addresses and passwords are removed.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.123] - 2026-11-30
 
 - Signed-in pages skip the search for pending update files unless an update has staged files. The search still runs while those files are waiting.

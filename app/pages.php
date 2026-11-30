@@ -74,7 +74,12 @@ function ba_cls_rank(string $cls): int {
 }
 
 function ba_idf_summaries(PDO $db): array {
-    $rows = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql())->fetchAll();
+    $rows = ba_diag_call('latest_sample', static function () use ($db) {
+        $st = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql());
+        $rows = $st->fetchAll();
+        $st->closeCursor();
+        return $rows;
+    });
     $by = [];
     $bump = static function (array &$slot, array $r) {
         $slot['ups']++;
@@ -297,9 +302,13 @@ function page_fleet(PDO $db): void {
     $w[] = ba_ups_only_sql();
     if ($w) $sql .= ' WHERE ' . implode(' AND ', $w);
     $sql .= ' ORDER BY d.building, d.idf_closet, d.hostname';
-    $st = $db->prepare($sql);
-    $st->execute($args);
-    $rows = $st->fetchAll();
+    $rows = ba_diag_call('latest_sample', static function () use ($db, $sql, $args) {
+        $st = $db->prepare($sql);
+        $st->execute($args);
+        $rows = $st->fetchAll();
+        $st->closeCursor();
+        return $rows;
+    });
     $open = (int)$db->query("SELECT COUNT(*) FROM alerts WHERE status='open'")->fetchColumn();
     $batt = 0; $hot = 0; $down = 0; $ok = 0;
     foreach ($rows as $r) {
@@ -563,7 +572,12 @@ function ba_climate_closets(array $rows): array
 }
 
 function page_climate(PDO $db): void {
-    $rows = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql()." ORDER BY d.building, d.idf_closet, d.hostname")->fetchAll();
+    $rows = ba_diag_call('latest_sample', static function () use ($db) {
+        $st = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql()." ORDER BY d.building, d.idf_closet, d.hostname");
+        $rows = $st->fetchAll();
+        $st->closeCursor();
+        return $rows;
+    });
     $closets = ba_climate_closets($rows);
     ba_layout_start('Climate', 'climate');
     echo '<h1>Closet climate</h1><p class="muted">Grouped by IDF. When any UPS in that IDF reports an EnviroSensor, the other UPS in the same IDF drop off this list. Until then each UPS stays visible. Not every UPS has a probe.</p>';
@@ -611,7 +625,12 @@ function page_climate(PDO $db): void {
 }
 
 function page_batteries(PDO $db): void {
-    $rows = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql()." ORDER BY CASE WHEN s.capacity_pct IS NULL THEN 1 ELSE 0 END, s.capacity_pct ASC, d.last_battery_replacement")->fetchAll();
+    $rows = ba_diag_call('latest_sample', static function () use ($db) {
+        $st = $db->query(ba_latest_join() . ' WHERE '.ba_ups_only_sql()." ORDER BY CASE WHEN s.capacity_pct IS NULL THEN 1 ELSE 0 END, s.capacity_pct ASC, d.last_battery_replacement");
+        $rows = $st->fetchAll();
+        $st->closeCursor();
+        return $rows;
+    });
     $missing = 0;
     foreach ($rows as $r) {
         if (trim((string)ba_col($r, 'last_battery_replacement', '')) === '') {
@@ -1475,9 +1494,12 @@ function page_devices(PDO $db, array $user): void {
         $listSql .= ' AND (' . implode(' OR ', $searchParts) . ')';
     }
     $listSql .= ' ORDER BY d.is_simulated, d.building, d.idf_closet';
-    $listSt = ba_pp_exec($db, $listSql, $listParams);
-    $rows = $listSt->fetchAll();
-    $listSt->closeCursor();
+    $rows = ba_diag_call('device_list', static function () use ($db, $listSql, $listParams) {
+        $listSt = ba_pp_exec($db, $listSql, $listParams);
+        $rows = $listSt->fetchAll();
+        $listSt->closeCursor();
+        return $rows;
+    });
     ba_layout_start('Inventory', 'devices');
     echo '<h1>Inventory</h1>';
     if (!empty($_GET['job'])) {
@@ -1895,10 +1917,13 @@ function page_device(PDO $db, array $user): void {
         ba_ensure_parts_schema($db);
     }
     $id = (int)($_GET['id'] ?? 0);
-    $st = $db->prepare(ba_latest_join() . ' WHERE d.id=?');
-    $st->execute([$id]);
-    $r = $st->fetch();
-    $st->closeCursor();
+    $r = ba_diag_call('latest_sample', static function () use ($db, $id) {
+        $st = $db->prepare(ba_latest_join() . ' WHERE d.id=?');
+        $st->execute([$id]);
+        $row = $st->fetch();
+        $st->closeCursor();
+        return $row;
+    });
     if (!$r) { http_response_code(404); echo 'not found'; return; }
     $r = ba_card_attach_template_mfr($db, $r);
     $canEditThis = ba_can_edit_device($user, $r);
@@ -2412,6 +2437,13 @@ function page_device(PDO $db, array $user): void {
 
 function page_admin(PDO $db, array $user): void {
     ba_require_admin();
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['diag_verbose_save'])) {
+        $on = isset($_POST['diag_verbose']) ? '1' : '0';
+        ba_set_setting($db, 'diag_verbose', $on);
+        ba_audit($db, 'diag_verbose', 'settings', null, $on === '1' ? 'on' : 'off');
+        header('Location: ' . ba_href('/admin#support'));
+        exit;
+    }
     $updMsg = '';
     $updFlash = 'ok';
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['updates_save'])) {
@@ -2634,6 +2666,7 @@ function page_admin(PDO $db, array $user): void {
         <p class="muted">PHP process <?= h(ba_host_bytes((float)$hostSnap['php_used'])) ?> of <?= h((string)$hostSnap['php_limit']) ?> (<?= h((string)$hostSnap['sapi']) ?>).<?php if ($hostSnap['ini'] !== ''): ?> Ini <?= h((string)$hostSnap['ini']) ?>.<?php endif; ?></p>
       </div>
     </section>
+    <?php ba_diag_admin_section($db); ?>
       <form method="post" class="ucard stack">
         <div class="ucard-head"><h3>Default thresholds</h3></div>
         <div class="ucard-body">
@@ -2832,7 +2865,13 @@ function page_api_dashboard(PDO $db): void {
             AVG(CASE WHEN temp_f_avg IS NULL OR temp_f_avg = 0 THEN NULL ELSE temp_f_avg END) tf,
             AVG(CASE WHEN humidity_avg IS NULL OR humidity_avg = 0 THEN NULL ELSE humidity_avg END) rh
             FROM samples_hourly WHERE hour_ts >= datetime('now','-7 days') GROUP BY hour_ts ORDER BY hour_ts";
-    foreach ($db->query($hourSql) as $r) {
+    $hourRows = ba_diag_call('chart_hourly', static function () use ($db, $hourSql) {
+        $st = $db->query($hourSql);
+        $found = $st->fetchAll();
+        $st->closeCursor();
+        return $found;
+    });
+    foreach ($hourRows as $r) {
         $power[] = ['t' => $r['hour_ts'], 'v' => ba_chart_num($r['pw'] ?? null)];
         $temp[] = ['t' => $r['hour_ts'], 'v' => ba_chart_num($r['tf'] ?? null, true)];
         $humid[] = ['t' => $r['hour_ts'], 'v' => ba_chart_num($r['rh'] ?? null, true)];
@@ -2843,7 +2882,13 @@ function page_api_dashboard(PDO $db): void {
         $power = [];
         $temp = [];
         $humid = [];
-        foreach ($db->query("SELECT strftime('%Y-%m-%d %H:00:00', ts) h, AVG(power_w) pw, AVG(NULLIF(temp_f, 0)) tf, AVG(NULLIF(humidity_pct, 0)) rh FROM samples WHERE ts >= datetime('now','-2 days') GROUP BY h ORDER BY h") as $r) {
+        $sampleRows = ba_diag_call('chart_samples', static function () use ($db) {
+            $st = $db->query("SELECT strftime('%Y-%m-%d %H:00:00', ts) h, AVG(power_w) pw, AVG(NULLIF(temp_f, 0)) tf, AVG(NULLIF(humidity_pct, 0)) rh FROM samples WHERE ts >= datetime('now','-2 days') GROUP BY h ORDER BY h");
+            $found = $st->fetchAll();
+            $st->closeCursor();
+            return $found;
+        });
+        foreach ($sampleRows as $r) {
             $power[] = ['t' => $r['h'], 'v' => ba_chart_num($r['pw'] ?? null)];
             $temp[] = ['t' => $r['h'], 'v' => ba_chart_num($r['tf'] ?? null, true)];
             $humid[] = ['t' => $r['h'], 'v' => ba_chart_num($r['rh'] ?? null, true)];
@@ -2858,7 +2903,12 @@ function ba_dashboard_ranks(PDO $db): array
 {
     $rows = [];
     try {
-        $rows = $db->query(ba_latest_join() . ' WHERE ' . ba_ups_only_sql())->fetchAll() ?: [];
+        $rows = ba_diag_call('latest_sample', static function () use ($db) {
+            $st = $db->query(ba_latest_join() . ' WHERE ' . ba_ups_only_sql());
+            $found = $st->fetchAll();
+            $st->closeCursor();
+            return $found ?: [];
+        });
     } catch (Throwable $e) {
         return [[], []];
     }

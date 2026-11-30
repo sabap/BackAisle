@@ -22,6 +22,7 @@ function ba_href(string $pathAndQuery): string {
         '/writes/template' => '/writes.php?view=template',
         '/writes/job' => '/writes.php?view=job',
         '/admin/backup-download' => '/admin.php?download=1',
+        '/admin/support-bundle' => '/admin.php?support=1',
         '/' => '/index.php',
         '/home' => '/home.php',
         '/login' => '/login.php',
@@ -62,6 +63,9 @@ function ba_request_path(): string {
             return '/writes/job';
         }
         return '/writes';
+    }
+    if ($base === 'admin.php' && isset($_GET['support'])) {
+        return '/admin/support-bundle';
     }
     if ($base === 'admin.php' && isset($_GET['download'])) {
         return '/admin/backup-download';
