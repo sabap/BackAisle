@@ -76,6 +76,31 @@ GO
 IF COL_LENGTH('devices', 'agent_firmware') IS NULL
   ALTER TABLE devices ADD agent_firmware NVARCHAR(64) NULL;
 GO
+IF COL_LENGTH('devices', 'invoice_number') IS NULL
+  ALTER TABLE devices ADD invoice_number NVARCHAR(64) NULL;
+GO
+IF COL_LENGTH('devices', 'po_number') IS NULL
+  ALTER TABLE devices ADD po_number NVARCHAR(64) NULL;
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'vendor_integrations')
+CREATE TABLE vendor_integrations (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  name NVARCHAR(128) NOT NULL,
+  provider NVARCHAR(32) NOT NULL,
+  environment NVARCHAR(16) NOT NULL,
+  username NVARCHAR(255) NOT NULL,
+  client_id NVARCHAR(128) NULL,
+  assets_criteria NVARCHAR(4000) NULL,
+  expirations_criteria NVARCHAR(4000) NULL,
+  last_sync NVARCHAR(32) NULL,
+  last_error NVARCHAR(400) NULL,
+  last_assets INT NULL,
+  last_matched INT NULL,
+  last_warranties INT NULL,
+  created_at NVARCHAR(32) NULL,
+  updated_at NVARCHAR(32) NULL
+);
+GO
 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'poll_state')
 CREATE TABLE poll_state (
   device_id INT NOT NULL PRIMARY KEY,

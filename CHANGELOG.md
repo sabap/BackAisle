@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.126] - 2026-12-01
+
+- Organization has Vendor integrations. Add vendor stores a Connection (MarkITplace) account. Choose production or the QA site. Enter the service account email and password. Client ID and client secret are optional. Assets criteria and Expirations criteria are optional and come from a saved report.
+- The password is stored outside the database and is not shown again. Test checks that Connection accepts the account. Sync matches serial numbers already in BackAisle and fills the invoice number, the PO number, and the warranty expiration. Sync does not add devices. A stored warranty date stays when Connection sends none. Sync does not run on a timer.
+- A device page shows Invoice number, PO number, Warranty expiration, and Purchased from when those values are present.
+- Power, Vendors stays the CyberPower onboarding page.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.125] - 2026-11-30
 
 - Dashboard, IDFs, UPS Fleet, Batteries, and Climate ask SQL Server for the newest sample with a direct read. The temperature value is the newest row that has a temperature. SQLite keeps the lookup it already used.

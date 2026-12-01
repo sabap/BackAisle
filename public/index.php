@@ -14,6 +14,7 @@ require __DIR__ . '/../app/card_settings.php';
 require __DIR__ . '/../app/ldap.php';
 require __DIR__ . '/../app/webcred.php';
 require __DIR__ . '/../app/import_pp.php';
+require __DIR__ . '/../app/vendor_api.php';
 require __DIR__ . '/../app/org.php';
 require __DIR__ . '/../app/racks.php';
 require __DIR__ . '/../app/templates.php';

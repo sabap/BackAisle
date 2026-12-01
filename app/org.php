@@ -564,6 +564,9 @@ PY);
                 $newName = ba_rename_config_profile($db, $cfgId, (string)($_POST['name'] ?? ''));
                 ba_audit($db, 'rename_config', 'config_template', (string)$cfgId, $newName);
                 $msg = 'Config profile renamed';
+            } elseif ($act === 'add_vendor' || $act === 'save_vendor' || $act === 'del_vendor' || $act === 'test_vendor' || $act === 'sync_vendor') {
+                $msg = ba_vendor_handle($db, $act);
+                $tab = 'integrations';
             }
         } catch (Throwable $e) {
             $msg = 'Error: '.$e->getMessage();
@@ -577,7 +580,7 @@ PY);
     ba_layout_start('Organization', 'org');
     if ($msg) echo '<div class="flash">'.h($msg).'</div>';
     echo '<h1>Organization</h1>';
-    $tabs = ['groups'=>'Groups','snmp'=>'SNMPv3 credentials','login'=>'Web/SSH/FTP','configs'=>'Config profiles','import'=>'PowerPanel import','certs'=>'SSL/TLS certs','mail'=>'Mail'];
+    $tabs = ['groups'=>'Groups','snmp'=>'SNMPv3 credentials','login'=>'Web/SSH/FTP','configs'=>'Config profiles','import'=>'PowerPanel import','certs'=>'SSL/TLS certs','mail'=>'Mail','integrations'=>'Vendor integrations'];
     echo '<nav class="page-tabs">';
     foreach ($tabs as $k=>$lab) {
         echo '<a class="'.($tab===$k?'on':'').'" href="'.h(ba_href('/org?tab='.$k)).'">'.h($lab).'</a>';
@@ -967,6 +970,10 @@ JS;
 
     if ($tab === 'mail') {
         ba_notify_org_mail($db);
+    }
+
+    if ($tab === 'integrations') {
+        ba_vendor_org_section($db, $msg);
     }
 
     ba_layout_end();

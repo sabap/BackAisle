@@ -1811,6 +1811,10 @@ function ba_render_device_stage(array $r, array $faces, string $deptName): void
     $add('IP', ba_col($r, 'ip', ''), true);
     $add('Model', ba_col($r, 'model', ''), true);
     $add('Serial', ba_col($r, 'serial', ''), true);
+    $add('Invoice number', ba_col($r, 'invoice_number', ''));
+    $add('PO number', ba_col($r, 'po_number', ''));
+    $add('Warranty expiration', ba_col($r, 'warranty_expires', ''));
+    $add('Purchased from', ba_col($r, 'purchased_from', ''));
     $add('MAC', ba_col($r, 'mac', ''), true);
     $kindFacts = strtolower(trim((string)ba_col($r, 'kind', 'ups')));
     if ($kindFacts === '' || $kindFacts === 'ups') {

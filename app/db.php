@@ -118,6 +118,7 @@ function ba_schema_fingerprint(): string
         'app/ldap.php',
         'app/templates.php',
         'app/webcred.php',
+        'app/vendor_api.php',
     ];
     $parts = [];
     foreach ($rels as $rel) {
@@ -428,6 +429,9 @@ function ba_db_ensure(PDO $pdo): void
     if (function_exists('ba_ensure_column')) {
         $spec = ba_db_driver() === 'sqlsrv' ? 'NVARCHAR(64) NULL' : 'TEXT';
         ba_ensure_column($pdo, 'devices', 'agent_firmware', $spec);
+    }
+    if (function_exists('ba_ensure_integration_schema')) {
+        ba_ensure_integration_schema($pdo);
     }
     if ($ready) {
         try {
