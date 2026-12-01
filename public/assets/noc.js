@@ -130,12 +130,98 @@
     drawChart(document.getElementById('noc-rh'), humid, '#3ddc97');
   }
 
-  function applyView() {
+  var cardW = 380;
+  var mode = 'rigid';
+  var radius = 0;
+  var naturalR = 0;
+  var visualStep = 36;
+
+  function normDeg(deg) {
+    var d = deg % 360;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    return d;
+  }
+
+  function viewZoom() {
+    return 0.62 + (zoomPct / 100) * 0.7;
+  }
+
+  // A full circle of many closets puts translateZ past the camera, and the
+  // default tilt then swings that card out of the stage. Keep the radius short
+  // of both.
+  function radiusLimit(stageW, stageH) {
+    var zoom = viewZoom();
+    if (zoom < 0.2) zoom = 0.2;
+    var tiltRad = (tiltPct * 0.4) * Math.PI / 180;
+    var room = Math.max(64, stageH * 0.12);
+    var byTilt = tiltRad > 0.02 ? (room / Math.sin(tiltRad)) : 5000;
+    // Stay near the stage, not halfway to the camera. A closer card grows
+    // until its title is clipped above the header.
+    var byCam = (1800 * 0.16) / zoom;
+    var byStage = Math.max(180, stageW * 0.22);
+    return Math.max(160, Math.min(byTilt, byCam, byStage));
+  }
+
+  function recomputeRadius() {
+    var stage = document.getElementById('nocStage');
+    var stageW = stage ? (stage.clientWidth || 1280) : 1280;
+    var stageH = stage ? (stage.clientHeight || 640) : 640;
+    var limit = radiusLimit(stageW, stageH);
+    var n = document.querySelectorAll('.noc-slot').length;
+    mode = (n > 4 && naturalR > limit) ? 'spread' : 'rigid';
+    radius = Math.round(mode === 'spread' ? Math.min(naturalR, limit) : naturalR);
+    if (n < 2) radius = 0;
+    if (mode === 'spread' && radius > 40) {
+      var sep = Math.atan((cardW * 0.55) / radius) * (180 / Math.PI) * 2;
+      if (sep < 46) sep = 46;
+      if (sep > 58) sep = 58;
+      visualStep = sep;
+    }
+  }
+
+  function place() {
     var ring = document.getElementById('nocRing');
     if (!ring) return;
+    recomputeRadius();
+    var cards = ring.querySelectorAll('.noc-slot');
+    var n = cards.length;
     var tilt = tiltPct * 0.4;
-    var zoom = 0.62 + (zoomPct / 100) * 0.7;
-    ring.style.transform = 'scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg) rotateY(' + angle.toFixed(3) + 'deg)';
+    var zoom = viewZoom();
+    var stage = document.getElementById('nocStage');
+    var drop = stage ? Math.round((stage.clientHeight || 0) * 0.04) : 0;
+    var shift = 'translateY(' + drop + 'px) ';
+    if (mode !== 'spread' || n < 2) {
+      ring.style.transform = shift + 'scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg) rotateY(' + angle.toFixed(3) + 'deg)';
+      for (var r = 0; r < n; r++) {
+        var turn = n > 1 ? (360 / n) * r : 0;
+        cards[r].style.visibility = 'visible';
+        cards[r].style.opacity = '1';
+        cards[r].style.zIndex = '';
+        cards[r].style.transform = 'rotateY(' + turn.toFixed(3) + 'deg) translateZ(' + radius + 'px)';
+      }
+      return;
+    }
+    ring.style.transform = shift + 'scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg)';
+    var step = 360 / n;
+    for (var i = 0; i < n; i++) {
+      var delta = normDeg(angle + step * i);
+      var display = (delta / step) * visualStep;
+      var ad = Math.abs(display);
+      if (ad > 72) {
+        cards[i].style.visibility = 'hidden';
+        cards[i].style.opacity = '0';
+        continue;
+      }
+      var fade = ad <= 50 ? 1 : Math.max(0, (72 - ad) / 22);
+      cards[i].style.visibility = 'visible';
+      cards[i].style.opacity = fade.toFixed(3);
+      cards[i].style.zIndex = String(1000 - Math.round(ad));
+      // The facing closet sits closer than a neighbor's near edge, so the
+      // neighbor does not paint across the title.
+      var lift = ad < 12 ? Math.round(Math.sin(visualStep * Math.PI / 180) * cardW * 0.72) : 0;
+      cards[i].style.transform = 'rotateY(' + display.toFixed(3) + 'deg) translateZ(' + (radius + lift) + 'px)';
+    }
   }
 
   function fitRacks() {
@@ -170,7 +256,7 @@
     var n = cards.length;
     var stageW = stage.clientWidth || 1280;
     var stageH = stage.clientHeight || 640;
-    var cardH = Math.round(Math.min(stageH * 0.72, 460));
+    var cardH = Math.round(Math.min(stageH * (n > 4 ? 0.56 : 0.72), n > 4 ? 390 : 460));
     ring.style.height = cardH + 'px';
     ring.style.width = '360px';
     var widest = 300;
@@ -179,16 +265,14 @@
       strips[s].style.transform = 'none';
       if (strips[s].scrollWidth > widest) widest = strips[s].scrollWidth;
     }
-    var cardW = Math.round(Math.min(stageW * 0.46, Math.max(380, widest + 72)));
+    var widthCap = n > 4 ? stageW * 0.32 : stageW * 0.46;
+    var widthMax = n > 4 ? 340 : 860;
+    cardW = Math.round(Math.min(widthCap, widthMax, Math.max(320, widest + 72)));
     ring.style.width = cardW + 'px';
-    var radius = 0;
-    if (n === 2) radius = Math.round(cardW * 0.92);
-    else if (n > 2) radius = Math.round((cardW / 2) / Math.tan(Math.PI / n));
-    for (var i = 0; i < n; i++) {
-      var turn = n > 1 ? (360 / n) * i : 0;
-      cards[i].style.transform = 'rotateY(' + turn.toFixed(3) + 'deg) translateZ(' + radius + 'px)';
-    }
-    applyView();
+    naturalR = 0;
+    if (n === 2) naturalR = cardW * 0.92;
+    else if (n > 2) naturalR = (cardW / 2) / Math.tan(Math.PI / n);
+    place();
     fitRacks();
     paint();
   }
@@ -202,7 +286,7 @@
     var ring = document.getElementById('nocRing');
     var n = ring ? ring.children.length : 0;
     if (auto && n > 1 && rotateSec > 0) angle -= (360 / rotateSec) * dt;
-    applyView();
+    place();
     window.requestAnimationFrame(frame);
   }
 

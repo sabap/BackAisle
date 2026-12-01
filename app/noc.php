@@ -215,8 +215,16 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
             $alarmByGroup[$gid] = $level;
         }
     }
+    $gidSet = [];
+    foreach (array_keys($racksByGroup) as $gid) {
+        $gidSet[(int)$gid] = true;
+    }
+    foreach (array_keys($byGroup) as $gid) {
+        $gidSet[(int)$gid] = true;
+    }
     $idfs = [];
-    foreach ($racksByGroup as $gid => $groupRacks) {
+    foreach (array_keys($gidSet) as $gid) {
+        $groupRacks = $racksByGroup[$gid] ?? [];
         $name = trim((string)($byId[$gid]['name'] ?? ''));
         if ($name === '') {
             $name = 'IDF';
@@ -250,7 +258,7 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
             'racks' => count($groupRacks),
             'units' => $units,
         ];
-        if ($withHtml) {
+        if ($withHtml && $groupRacks) {
             $devs = $byGroup[$gid] ?? [];
             $byRack = [];
             foreach ($devs as $device) {
@@ -272,6 +280,8 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
             }
             echo '</div>';
             $card['html'] = (string)ob_get_clean();
+        } elseif ($withHtml) {
+            $card['html'] = '<p class="noc-unplaced">No racks in this closet.</p>';
         }
         $idfs[] = $card;
     }
@@ -383,7 +393,7 @@ function page_noc(PDO $db): void
     echo '<link rel="icon" href="/assets/logo.svg?v=aisle1" type="image/svg+xml">';
     echo '<meta name="theme-color" content="#05080f">';
     echo '<link rel="stylesheet" href="/assets/app.css?v=layout23">';
-    echo '<link rel="stylesheet" href="/assets/noc.css?v=noc5">';
+    echo '<link rel="stylesheet" href="/assets/noc.css?v=noc8">';
     echo '</head><body class="noc-wall">';
     echo '<header class="noc-top"><div><h1>' . h($org) . ' <span>NOC</span></h1>';
     echo '<p>IDF carousel</p></div><div class="noc-clock" id="nocClock">—</div></header>';
@@ -430,5 +440,5 @@ function page_noc(PDO $db): void
         'temp' => $boot['temp'],
         'humid' => $boot['humid'],
     ], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
-    echo '<script src="/assets/noc.js?v=noc6"></script></body></html>';
+    echo '<script src="/assets/noc.js?v=noc10"></script></body></html>';
 }

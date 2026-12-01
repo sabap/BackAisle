@@ -69,8 +69,9 @@ body.noc-wall * { user-select: none; }
   align-items: center;
   justify-content: center;
   perspective: 1800px;
-  perspective-origin: 50% 46%;
+  perspective-origin: 50% 42%;
   padding-top: .35rem;
+  overflow: hidden;
 }
 .noc-empty {
   margin: 0;
@@ -105,7 +106,7 @@ body.noc-wall * { user-select: none; }
   padding: .45rem .55rem .5rem;
   border-radius: 18px;
   border: 1px solid #31465e;
-  background: linear-gradient(180deg, rgba(16, 26, 40, .97), rgba(7, 11, 18, .95));
+  background: linear-gradient(180deg, #121c2c, #070b12);
   box-shadow: 0 22px 50px rgba(0, 0, 0, .48);
   overflow: hidden;
 }
@@ -182,6 +183,12 @@ body.noc-wall * { user-select: none; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.noc-unplaced {
+  margin: auto;
+  color: #8b9aab;
+  font-size: 1.05rem;
+  text-align: center;
 }
 
 .noc-graphs {

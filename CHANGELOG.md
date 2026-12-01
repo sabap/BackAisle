@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.129] - 2026-12-01
+
+- The NOC carousel keeps the facing closet on screen. A long list of closets no longer sits past the edge of the display.
+- Every closet that has equipment is on the wheel. A closet with racks shows those rack fronts. A closet without a rack drawing says so. The number above the closet is still the newest temperature sample.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.128] - 2026-12-01
 
 - The NOC wall is a public carousel of IDFs. Each closet is the front of its racks. The number above a closet is the newest temperature sample in that closet. A warning lights the closet yellow. A critical alarm lights it red, and red wins when both are open. An informational alert does not light the closet.
