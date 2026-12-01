@@ -314,6 +314,79 @@
     el.textContent = 'Last update: ' + hh + ':' + mm + ':' + ss;
   }
 
+  var alertSig = '';
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function alertWhen(iso) {
+    if (!iso) return '';
+    var raw = String(iso);
+    var d = new Date(raw.indexOf('T') >= 0 ? raw : raw.replace(' ', 'T') + 'Z');
+    if (isNaN(d.getTime())) return raw.slice(0, 19);
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var hh = String(d.getHours()).padStart(2, '0');
+    var mm = String(d.getMinutes()).padStart(2, '0');
+    var ss = String(d.getSeconds()).padStart(2, '0');
+    return months[d.getMonth()] + ' ' + d.getDate() + '  ' + hh + ':' + mm + ':' + ss;
+  }
+
+  function alertSignature(list) {
+    return (list || []).map(function (row) {
+      return [
+        row.id, row.severity, row.status, row.cleared ? 1 : 0, row.label,
+        row.title, row.message, row.opened, row.cleared_at
+      ].join('\u0001');
+    }).join('\u0002');
+  }
+
+  function renderAlerts(list) {
+    var host = document.getElementById('nocAlerts');
+    var box = document.getElementById('nocAlertsList');
+    var countEl = document.getElementById('nocAlertsCount');
+    if (!host || !box) return;
+    var items = Array.isArray(list) ? list.slice(0, 10) : [];
+    var sig = alertSignature(items);
+    if (sig === alertSig) return;
+    alertSig = sig;
+    if (!items.length) {
+      box.textContent = '';
+      host.hidden = true;
+      if (countEl) countEl.textContent = '';
+      return;
+    }
+    host.hidden = false;
+    if (countEl) countEl.textContent = String(items.length);
+    var html = '';
+    for (var i = 0; i < items.length; i++) {
+      var row = items[i] || {};
+      var sev = row.severity === 'crit' || row.severity === 'warn' ? row.severity : 'info';
+      var cleared = !!row.cleared || row.status === 'cleared';
+      var label = row.label ? String(row.label) : (cleared ? 'Cleared' : (row.status === 'acked' ? 'Acked' : 'Active'));
+      var marker = cleared
+        ? '<span class="noc-alert-check" aria-label="Cleared">\u2713</span>'
+        : '<span class="noc-alert-pulse" aria-hidden="true"></span>';
+      var when = alertWhen(row.opened);
+      if (cleared && row.cleared_at) {
+        when = (when ? when + ' \u00b7 ' : '') + 'cleared ' + alertWhen(row.cleared_at);
+      }
+      html += '<div class="noc-alert-chip sev-' + sev + (cleared ? ' is-cleared' : '') + '">'
+        + marker
+        + '<div class="noc-alert-body">'
+        + '<div class="noc-alert-title">' + esc(row.title || 'Alert')
+        + ' <span class="noc-alert-state' + (cleared ? ' state-cleared' : '') + '">' + esc(label) + '</span></div>'
+        + (row.message ? '<p class="noc-alert-msg">' + esc(row.message) + '</p>' : '')
+        + (when ? '<p class="noc-alert-when">' + esc(when) + '</p>' : '')
+        + '</div></div>';
+    }
+    box.innerHTML = html;
+  }
+
   function applyRows(rows) {
     var byId = {};
     (rows || []).forEach(function (row) { byId[String(row.id)] = row; });
@@ -349,6 +422,7 @@
       tempSeries = data.temp || [];
       humid = data.humid || [];
       applyRows(data.idfs);
+      renderAlerts(data.alerts);
       paint();
       var status = document.getElementById('nocStatus');
       if (status) status.textContent = 'Live';
@@ -359,6 +433,7 @@
     });
   }
 
+  renderAlerts(boot.alerts);
   tickClock();
   stamp();
   window.setInterval(tickClock, 1000);

@@ -291,10 +291,82 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
     return [
         'settings' => $settings,
         'idfs' => $idfs,
+        'alerts' => ba_noc_recent_alerts($db, $racksById, $byId),
         'power' => $series['power'],
         'temp' => $series['temp'],
         'humid' => $series['humid'],
     ];
+}
+
+/** @param array<int,array<string,mixed>> $racksById @param array<int,array<string,mixed>> $byId @return list<array<string,mixed>> */
+function ba_noc_recent_alerts(PDO $db, array $racksById, array $byId): array
+{
+    $cutoff = gmdate('Y-m-d H:i:s', time() - 120);
+    $sql = "SELECT a.id, a.code, a.severity, a.status, a.message, a.opened_at, a.cleared_at,
+                   d.group_id, d.rack_id, d.idf_closet
+            FROM alerts a
+            INNER JOIN devices d ON d.id = a.device_id
+            WHERE (d.decommissioned_at IS NULL OR d.decommissioned_at='')
+              AND (
+                a.status IN ('open','acked')
+                OR (a.status = 'cleared' AND a.cleared_at >= ?)
+              )
+            ORDER BY a.id DESC
+            LIMIT 10";
+    $st = $db->prepare($sql);
+    if ($st === false) {
+        return [];
+    }
+    $st->execute([$cutoff]);
+    $rows = $st->fetchAll() ?: [];
+    $st->closeCursor();
+    $out = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        $row = array_change_key_case($row, CASE_LOWER);
+        $sev = strtolower(trim((string)($row['severity'] ?? '')));
+        if ($sev === 'critical') {
+            $sev = 'crit';
+        } elseif ($sev === 'warning') {
+            $sev = 'warn';
+        } elseif ($sev !== 'crit' && $sev !== 'warn') {
+            $sev = 'info';
+        }
+        $status = strtolower(trim((string)($row['status'] ?? '')));
+        if ($status !== 'open' && $status !== 'acked' && $status !== 'cleared') {
+            $status = 'open';
+        }
+        $cleared = $status === 'cleared';
+        $rackId = (int)($row['rack_id'] ?? 0);
+        $gid = $rackId > 0 && isset($racksById[$rackId])
+            ? (int)($racksById[$rackId]['group_id'] ?? 0)
+            : (int)($row['group_id'] ?? 0);
+        $title = trim((string)($byId[$gid]['name'] ?? ''));
+        if ($title === '') {
+            $title = trim((string)($row['idf_closet'] ?? ''));
+        }
+        if ($title === '') {
+            $title = 'Alert';
+        }
+        $message = trim((string)preg_replace('/\s+/', ' ', (string)($row['message'] ?? '')));
+        if (strlen($message) > 180) {
+            $message = substr($message, 0, 180);
+        }
+        $out[] = [
+            'id' => (int)($row['id'] ?? 0),
+            'severity' => $sev,
+            'status' => $status,
+            'label' => $cleared ? 'Cleared' : ($status === 'acked' ? 'Acked' : 'Active'),
+            'cleared' => $cleared,
+            'title' => $title,
+            'message' => $message,
+            'opened' => trim((string)($row['opened_at'] ?? '')),
+            'cleared_at' => trim((string)($row['cleared_at'] ?? '')),
+        ];
+    }
+    return $out;
 }
 
 function ba_noc_public_payload(array $scene): array
@@ -318,6 +390,7 @@ function ba_noc_public_payload(array $scene): array
         'tilt_pct' => (int)$settings['tilt_pct'],
         'zoom_pct' => (int)$settings['zoom_pct'],
         'idfs' => $idfs,
+        'alerts' => $scene['alerts'] ?? [],
         'power' => $scene['power'],
         'temp' => $scene['temp'],
         'humid' => $scene['humid'],
@@ -393,7 +466,7 @@ function page_noc(PDO $db): void
     echo '<link rel="icon" href="/assets/logo.svg?v=aisle1" type="image/svg+xml">';
     echo '<meta name="theme-color" content="#05080f">';
     echo '<link rel="stylesheet" href="/assets/app.css?v=layout23">';
-    echo '<link rel="stylesheet" href="/assets/noc.css?v=noc8">';
+    echo '<link rel="stylesheet" href="/assets/noc.css?v=noc9">';
     echo '</head><body class="noc-wall">';
     echo '<header class="noc-top"><div><h1>' . h($org) . ' <span>NOC</span></h1>';
     echo '<p>IDF carousel</p></div><div class="noc-clock" id="nocClock">—</div></header>';
@@ -420,7 +493,11 @@ function page_noc(PDO $db): void
         }
         echo '</div>';
     }
-    echo '</div></main>';
+    echo '</div>';
+    echo '<aside class="noc-alerts" id="nocAlerts" aria-label="Recent alerts" hidden>';
+    echo '<div class="noc-alerts-head"><span>Alerts</span><b id="nocAlertsCount"></b></div>';
+    echo '<div class="noc-alerts-list" id="nocAlertsList"></div></aside>';
+    echo '</main>';
     echo '<section class="noc-graphs" aria-label="Dashboard graphs">';
     echo '<div class="noc-graph"><h3>Power</h3><canvas id="noc-power"></canvas></div>';
     echo '<div class="noc-graph"><h3>Temperature</h3><canvas id="noc-temp"></canvas></div>';
@@ -439,6 +516,7 @@ function page_noc(PDO $db): void
         'power' => $boot['power'],
         'temp' => $boot['temp'],
         'humid' => $boot['humid'],
+        'alerts' => $boot['alerts'],
     ], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
-    echo '<script src="/assets/noc.js?v=noc12"></script></body></html>';
+    echo '<script src="/assets/noc.js?v=noc13"></script></body></html>';
 }

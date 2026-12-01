@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.131] - 2026-12-01
+
+- The NOC wall lists the ten most recent alerts on the left, just above the graphs. The list overlaps the near side of the wheel and stays clear of the focused closet. The cards are translucent, so the wheel still shows through them.
+- An open alert keeps its severity color. An acknowledged alert stays that color and reads Acked. A cleared alert turns green and shows a check. A cleared alert remains on the list for two minutes, then leaves.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.130] - 2026-12-01
 
 - The focused closet on the NOC wheel stays the same size. The other closets sit farther out on a wider wheel, including the ones behind it. The whole ring stays on the screen.
