@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.127] - 2026-12-01
+
+- When Connection cannot verify the TLS certificate, Organization, Vendor integrations asks an administrator to download the public CA certificate list and install it for this site. Run Test again after it finishes. Anyone else sees that an administrator installs the list.
+- Connection calls use that installed list.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.126] - 2026-12-01
 
 - Organization has Vendor integrations. Add vendor stores a Connection (MarkITplace) account. Choose production or the QA site. Enter the service account email and password. Client ID and client secret are optional. Assets criteria and Expirations criteria are optional and come from a saved report.

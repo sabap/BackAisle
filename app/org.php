@@ -564,6 +564,16 @@ PY);
                 $newName = ba_rename_config_profile($db, $cfgId, (string)($_POST['name'] ?? ''));
                 ba_audit($db, 'rename_config', 'config_template', (string)$cfgId, $newName);
                 $msg = 'Config profile renamed';
+            } elseif ($act === 'install_vendor_ca') {
+                $actor = ba_user() ?? [];
+                if (($actor['role'] ?? '') !== 'admin' && !ba_can($actor, 'manage_settings')) {
+                    throw new RuntimeException('An administrator installs CA certificates from Admin, Updates.');
+                }
+                $res = BackAisleUpdate::installCaBundle();
+                ba_audit($db, 'install_ca', 'system', null, 'vendor');
+                $msg = (string)($res['message'] ?? 'CA certificates installed.');
+                $msg .= ' Run Test again.';
+                $tab = 'integrations';
             } elseif ($act === 'add_vendor' || $act === 'save_vendor' || $act === 'del_vendor' || $act === 'test_vendor' || $act === 'sync_vendor') {
                 $msg = ba_vendor_handle($db, $act);
                 $tab = 'integrations';

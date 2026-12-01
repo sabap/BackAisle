@@ -637,6 +637,12 @@ function ba_vendor_http(string $method, string $url, array $headers, ?string $bo
     if (defined('CURLSSLOPT_NATIVE_CA')) {
         $opts[CURLOPT_SSL_OPTIONS] = CURLSSLOPT_NATIVE_CA;
     }
+    if (class_exists('BackAisleUpdate')) {
+        $caPath = (string)(BackAisleUpdate::caBundleStatus()['path'] ?? '');
+        if ($caPath !== '' && is_file($caPath)) {
+            $opts[CURLOPT_CAINFO] = $caPath;
+        }
+    }
     if ($method === 'POST') {
         $opts[CURLOPT_POST] = true;
         $opts[CURLOPT_POSTFIELDS] = $body ?? '';
@@ -650,7 +656,7 @@ function ba_vendor_http(string $method, string $url, array $headers, ?string $bo
     curl_close($ch);
     if ($raw === false) {
         if (stripos($err, 'certificate') !== false || stripos($err, 'SSL') !== false) {
-            throw new RuntimeException('Could not reach Connection. PHP could not verify the TLS certificate. Install CA certificates from Admin, Updates.');
+            throw new RuntimeException('Could not reach Connection. PHP could not verify the TLS certificate.');
         }
         throw new RuntimeException('Could not reach Connection.');
     }
@@ -1050,6 +1056,52 @@ function ba_vendor_environment_label(string $environment): string
     return $environment;
 }
 
+function ba_vendor_tls_error_open(PDO $db): bool
+{
+    $rows = $db->query('SELECT last_error FROM vendor_integrations');
+    $open = false;
+    if ($rows !== false) {
+        foreach ($rows as $row) {
+            if (str_contains((string)($row['last_error'] ?? ''), 'PHP could not verify the TLS certificate')) {
+                $open = true;
+                break;
+            }
+        }
+        if ($rows instanceof PDOStatement) {
+            $rows->closeCursor();
+        }
+    }
+    return $open;
+}
+
+function ba_vendor_ca_prompt(PDO $db, string $msg, string $act): void
+{
+    $installed = str_contains($msg, 'CA certificates installed');
+    $failedInstall = $act === 'install_vendor_ca' && str_starts_with($msg, 'Error');
+    $need = !$installed && (
+        $failedInstall
+        || str_contains($msg, 'PHP could not verify the TLS certificate')
+        || ba_vendor_tls_error_open($db)
+    );
+    if (!$need) {
+        return;
+    }
+    $actor = ba_user() ?? [];
+    $can = ($actor['role'] ?? '') === 'admin' || (function_exists('ba_can') && ba_can($actor, 'manage_settings'));
+    if (!$can) {
+        echo '<p class="muted">An administrator installs the CA certificate list from Admin, Updates. Run Test again after that install.</p>';
+        return;
+    }
+    $confirm = json_encode(
+        'Download the public CA certificate list and install it for this site?',
+        JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG
+    );
+    echo '<form method="post" action="' . h(ba_href('/org?tab=integrations')) . '" class="stack" onsubmit="return confirm(' . h((string)$confirm) . ')">';
+    echo '<input type="hidden" name="act" value="install_vendor_ca"><input type="hidden" name="tab" value="integrations">';
+    echo '<p class="muted">BackAisle can download the public CA certificate list and install it for this site. Run Test again after it finishes.</p>';
+    echo '<button class="btn" type="submit">Install CA certificates</button></form>';
+}
+
 function ba_vendor_org_section(PDO $db, string $msg): void
 {
     ba_ensure_integration_schema($db);
@@ -1081,6 +1133,7 @@ function ba_vendor_org_section(PDO $db, string $msg): void
     $button = $editId > 0 ? 'Edit vendor' : 'Add vendor';
     $actions = '<button type="button" class="btn" data-open-modal="modal-vendor">' . h($button) . '</button>';
     ba_card_open('Vendor integrations', $actions);
+    ba_vendor_ca_prompt($db, $msg, $act);
     echo '<p class="muted">Add a reseller account and BackAisle can fill invoice number, PO number, and warranty expiration on devices that share a serial number. Sync runs when you click it. It does not run on a timer.</p>';
     echo '<p class="muted">Connection reads the Assets listing and the Expirations listing. The service account uses an OAuth2 password grant. Production and QA are the only addresses BackAisle will call. The password and client secret go to C:\\ProgramData\\BackAisle\\vendor_integrations.json and are never shown again.</p>';
     echo '<p class="muted">Assets criteria and Expirations criteria are optional. Paste the criteria from a saved Assets report when the listing should match that report. Leave both blank to read the account listing. This tab is separate from Power, Vendors. That page holds CyberPower onboarding defaults.</p>';
