@@ -440,5 +440,5 @@ function page_noc(PDO $db): void
         'temp' => $boot['temp'],
         'humid' => $boot['humid'],
     ], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>';
-    echo '<script src="/assets/noc.js?v=noc10"></script></body></html>';
+    echo '<script src="/assets/noc.js?v=noc12"></script></body></html>';
 }

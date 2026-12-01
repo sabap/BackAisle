@@ -135,6 +135,8 @@
   var radius = 0;
   var naturalR = 0;
   var visualStep = 36;
+  // Apparent size of the focused closet in 0.5.129, including zoom and perspective.
+  var focusScale = 1.443;
 
   function normDeg(deg) {
     var d = deg % 360;
@@ -147,17 +149,14 @@
     return 0.62 + (zoomPct / 100) * 0.7;
   }
 
-  // A full circle of many closets puts translateZ past the camera, and the
-  // default tilt then swings that card out of the stage. Keep the radius short
-  // of both.
+  // A full circle of many closets puts translateZ past the camera. The focused
+  // closet keeps its size. The others sit on a wider ring around it.
   function radiusLimit(stageW, stageH) {
     var zoom = viewZoom();
     if (zoom < 0.2) zoom = 0.2;
     var tiltRad = (tiltPct * 0.4) * Math.PI / 180;
     var room = Math.max(64, stageH * 0.12);
     var byTilt = tiltRad > 0.02 ? (room / Math.sin(tiltRad)) : 5000;
-    // Stay near the stage, not halfway to the camera. A closer card grows
-    // until its title is clipped above the header.
     var byCam = (1800 * 0.16) / zoom;
     var byStage = Math.max(180, stageW * 0.22);
     return Math.max(160, Math.min(byTilt, byCam, byStage));
@@ -169,15 +168,20 @@
     var stageH = stage ? (stage.clientHeight || 640) : 640;
     var limit = radiusLimit(stageW, stageH);
     var n = document.querySelectorAll('.noc-slot').length;
-    mode = (n > 4 && naturalR > limit) ? 'spread' : 'rigid';
-    radius = Math.round(mode === 'spread' ? Math.min(naturalR, limit) : naturalR);
-    if (n < 2) radius = 0;
-    if (mode === 'spread' && radius > 40) {
-      var sep = Math.atan((cardW * 0.55) / radius) * (180 / Math.PI) * 2;
-      if (sep < 46) sep = 46;
-      if (sep > 58) sep = 58;
-      visualStep = sep;
-    }
+    mode = (n > 4 && naturalR > limit) ? 'wheel' : 'rigid';
+    if (n < 2 || mode === 'wheel') radius = 0;
+    else radius = Math.round(naturalR);
+  }
+
+  function wheelMetrics(stageW, stageH) {
+    var zoom = viewZoom();
+    if (zoom < 0.2) zoom = 0.2;
+    var tiltDeg = tiltPct * 0.4;
+    // Screen radii. The focused closet stays put. The ring spreads behind it.
+    var rx = Math.max(220, stageW * 0.40) / zoom;
+    var ry = Math.max(90, Math.min(stageH * 0.20, 170)) / zoom;
+    var focusLocal = focusScale / zoom;
+    return { rx: rx, ry: ry, focusLocal: focusLocal, zoom: zoom, tiltDeg: tiltDeg };
   }
 
   function place() {
@@ -189,10 +193,10 @@
     var tilt = tiltPct * 0.4;
     var zoom = viewZoom();
     var stage = document.getElementById('nocStage');
-    var drop = stage ? Math.round((stage.clientHeight || 0) * 0.04) : 0;
-    var shift = 'translateY(' + drop + 'px) ';
-    if (mode !== 'spread' || n < 2) {
-      ring.style.transform = shift + 'scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg) rotateY(' + angle.toFixed(3) + 'deg)';
+    if (mode !== 'wheel' || n < 2) {
+      if (stage) stage.style.perspective = '1800px';
+      var drop = stage ? Math.round((stage.clientHeight || 0) * 0.04) : 0;
+      ring.style.transform = 'translateY(' + drop + 'px) scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg) rotateY(' + angle.toFixed(3) + 'deg)';
       for (var r = 0; r < n; r++) {
         var turn = n > 1 ? (360 / n) * r : 0;
         cards[r].style.visibility = 'visible';
@@ -202,25 +206,21 @@
       }
       return;
     }
-    ring.style.transform = shift + 'scale(' + zoom.toFixed(3) + ') rotateX(' + tilt.toFixed(2) + 'deg)';
+    var metrics = wheelMetrics(stage ? (stage.clientWidth || 1280) : 1280, stage ? (stage.clientHeight || 640) : 640);
+    if (stage) stage.style.perspective = '1800px';
+    ring.style.transform = 'scale(' + metrics.zoom.toFixed(3) + ') rotateX(' + metrics.tiltDeg.toFixed(2) + 'deg)';
     var step = 360 / n;
     for (var i = 0; i < n; i++) {
-      var delta = normDeg(angle + step * i);
-      var display = (delta / step) * visualStep;
-      var ad = Math.abs(display);
-      if (ad > 72) {
-        cards[i].style.visibility = 'hidden';
-        cards[i].style.opacity = '0';
-        continue;
-      }
-      var fade = ad <= 50 ? 1 : Math.max(0, (72 - ad) / 22);
+      var deg = normDeg(angle + step * i);
+      var theta = deg * Math.PI / 180;
+      var depth = (Math.cos(theta) + 1) / 2;
+      var x = Math.sin(theta) * metrics.rx;
+      var y = -(1 - Math.cos(theta)) * metrics.ry;
+      var local = (0.22 + 0.78 * depth * depth) * metrics.focusLocal;
       cards[i].style.visibility = 'visible';
-      cards[i].style.opacity = fade.toFixed(3);
-      cards[i].style.zIndex = String(1000 - Math.round(ad));
-      // The facing closet sits closer than a neighbor's near edge, so the
-      // neighbor does not paint across the title.
-      var lift = ad < 12 ? Math.round(Math.sin(visualStep * Math.PI / 180) * cardW * 0.72) : 0;
-      cards[i].style.transform = 'rotateY(' + display.toFixed(3) + 'deg) translateZ(' + (radius + lift) + 'px)';
+      cards[i].style.opacity = '1';
+      cards[i].style.zIndex = String(Math.round(200 + depth * 800));
+      cards[i].style.transform = 'translate(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px) scale(' + local.toFixed(3) + ')';
     }
   }
 

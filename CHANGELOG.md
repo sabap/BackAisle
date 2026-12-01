@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.130] - 2026-12-01
+
+- The focused closet on the NOC wheel stays the same size. The other closets sit farther out on a wider wheel, including the ones behind it. The whole ring stays on the screen.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.129] - 2026-12-01
 
 - The NOC carousel keeps the facing closet on screen. A long list of closets no longer sits past the edge of the display.
