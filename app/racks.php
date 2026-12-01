@@ -353,7 +353,7 @@ function ba_leaf_groups(array $groups): array {
     return $leaves;
 }
 
-function ba_render_elevation(array $rack, array $devices, string $face, bool $compact, bool $admin, int $focusU = 0): void {
+function ba_render_elevation(array $rack, array $devices, string $face, bool $compact, bool $admin, int $focusU = 0, bool $linked = true): void {
     $units = max(1, (int)$rack['u_height']);
     $occ = ba_occupied_map($devices, $face);
     $rackId = (int)$rack['id'];
@@ -410,21 +410,27 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
         }
         $label = $d['hostname'] ?: ($d['ip'] ?: ba_kind_label($kind));
         $uTxt = $pos === $topU ? 'U'.$pos : 'U'.$pos.'–'.$topU;
-        $toDevice = in_array($kind, ['ups', 'router'], true) && (int)$d['id'] > 0 && ($kind !== 'ups' || ($d['ip'] ?? '') !== '');
-        $href = $toDevice
-            ? ba_href('/device?id='.(int)$d['id'])
-            : ba_href('/rack?id='.$rackId.'&item='.(int)$d['id']);
         $moveAttr = '';
         $moveClass = '';
         if ($movable) {
             $moveClass = ' idf-movable';
             $moveAttr = ' draggable="false" data-move-id="'.(int)$d['id'].'" data-u="'.$pos.'" data-uh="'.$uh.'" data-face="'.h(ba_device_slot_face($d)).'" data-name="'.h(ba_rack_device_name($d)).'"';
         }
-        echo '<a class="idf-dev kind-'.h($kind).$health.$moveClass.'" href="'.h($href).'"'.$moveAttr.' style="bottom:'.$bottom.'%;height:'.$h.'%" title="'.h($label.' · '.$uTxt.' · '.ba_kind_label($kind)).'">';
+        $cls = 'idf-dev kind-'.h($kind).$health.$moveClass;
+        $style = ' style="bottom:'.$bottom.'%;height:'.$h.'%"';
+        $title = ' title="'.h($label.' · '.$uTxt.' · '.ba_kind_label($kind)).'"';
         $pic = ba_rack_face_picture($d, $face);
-        if ($pic !== '') echo '<img class="idf-dev-img" src="'.h($pic).'" alt="" draggable="false">';
-        echo '<span class="idf-dev-meta"><span class="idf-dev-name">'.h($label).'</span>';
-        echo '<span class="idf-dev-u">'.$uTxt.'</span></span></a>';
+        $img = $pic !== '' ? '<img class="idf-dev-img" src="'.h($pic).'" alt="" draggable="false">' : '';
+        $meta = '<span class="idf-dev-meta"><span class="idf-dev-name">'.h($label).'</span><span class="idf-dev-u">'.$uTxt.'</span></span>';
+        if ($linked) {
+            $toDevice = in_array($kind, ['ups', 'router'], true) && (int)$d['id'] > 0 && ($kind !== 'ups' || ($d['ip'] ?? '') !== '');
+            $href = $toDevice
+                ? ba_href('/device?id='.(int)$d['id'])
+                : ba_href('/rack?id='.$rackId.'&item='.(int)$d['id']);
+            echo '<a class="'.$cls.'" href="'.h($href).'"'.$moveAttr.$style.$title.'>'.$img.$meta.'</a>';
+        } else {
+            echo '<div class="'.$cls.'"'.$style.$title.'>'.$img.$meta.'</div>';
+        }
     }
     echo '</div></div></div>';
 }

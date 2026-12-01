@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.128] - 2026-12-01
+
+- The NOC wall is a public carousel of IDFs. Each closet is the front of its racks. The number above a closet is the newest temperature sample in that closet. A warning lights the closet yellow. A critical alarm lights it red, and red wins when both are open. An informational alert does not light the closet.
+- The graphs at the bottom match the Dashboard charts for power, temperature, and humidity.
+- The wall does not ask for a login. Open /noc.php on a display, including a UniFi Connect Display Pro. Admin, NOC wall sets the turn speed, the viewing angle, the zoom, and an optional token. An empty token leaves the wall open to anyone who can reach the address. The display applies those settings.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.127] - 2026-12-01
 
 - When Connection cannot verify the TLS certificate, Organization, Vendor integrations asks an administrator to download the public CA certificate list and install it for this site. Run Test again after it finishes. Anyone else sees that an administrator installs the list.

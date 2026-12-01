@@ -1,0 +1,235 @@
+/* Public IDF carousel. The signed-in sheet stays app.css. */
+body.noc-wall {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  color: #e8eef6;
+  background:
+    radial-gradient(1100px 480px at 50% 12%, rgba(28, 58, 90, .42), transparent 62%),
+    #05080f;
+  display: flex;
+  flex-direction: column;
+}
+body.noc-wall * { user-select: none; }
+
+.noc-top {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .55rem 1.25rem .4rem;
+  border-bottom: 1px solid #1c2838;
+}
+.noc-top h1 {
+  margin: 0;
+  font-size: 1.28rem;
+  font-weight: 740;
+  letter-spacing: .02em;
+}
+.noc-top h1 span {
+  color: #d7b48a;
+  letter-spacing: .16em;
+  font-size: .78rem;
+  margin-left: .35rem;
+}
+.noc-top p { margin: .12rem 0 0; color: #8b9aab; font-size: .78rem; }
+.noc-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.25rem;
+  font-weight: 680;
+  letter-spacing: .03em;
+}
+
+.noc-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.noc-stage::before {
+  content: "";
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: 4%;
+  height: 22%;
+  background: radial-gradient(ellipse at center, rgba(91, 159, 212, .16), transparent 70%);
+  pointer-events: none;
+}
+.noc-view {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 1800px;
+  perspective-origin: 50% 46%;
+  padding-top: .35rem;
+}
+.noc-empty {
+  margin: 0;
+  color: #8b9aab;
+  font-size: 1.2rem;
+}
+.noc-ring {
+  position: relative;
+  width: min(42vw, 540px);
+  height: min(52vh, 680px);
+  transform-style: preserve-3d;
+}
+.noc-slot {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  box-sizing: border-box;
+  padding: .35rem .2rem .15rem;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.noc-plate {
+  flex: 1 1 auto;
+  min-height: 0;
+  transform: translateZ(0.1px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: .45rem .55rem .5rem;
+  border-radius: 18px;
+  border: 1px solid #31465e;
+  background: linear-gradient(180deg, rgba(16, 26, 40, .97), rgba(7, 11, 18, .95));
+  box-shadow: 0 22px 50px rgba(0, 0, 0, .48);
+  overflow: hidden;
+}
+.alarm-warn .noc-plate {
+  border-color: #f5c542;
+  box-shadow:
+    0 0 0 1px rgba(245, 197, 66, .45),
+    0 0 34px rgba(245, 197, 66, .62),
+    0 22px 50px rgba(0, 0, 0, .48);
+}
+.alarm-crit .noc-plate {
+  border-color: #ff5d73;
+  animation: noc-crit 1.5s ease-in-out infinite;
+}
+@keyframes noc-crit {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px rgba(255, 93, 115, .45),
+      0 0 24px rgba(255, 93, 115, .5),
+      0 22px 50px rgba(0, 0, 0, .48);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px rgba(255, 93, 115, .8),
+      0 0 56px rgba(255, 93, 115, .95),
+      0 22px 50px rgba(0, 0, 0, .48);
+  }
+}
+.noc-head {
+  flex: 0 0 auto;
+  text-align: center;
+  padding: .75rem .5rem .25rem;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .85);
+}
+.noc-temp {
+  font-size: 2.7rem;
+  font-weight: 760;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #d7e6f5;
+}
+.alarm-warn .noc-temp { color: #f5c542; }
+.alarm-crit .noc-temp { color: #ff5d73; }
+.noc-head h2 {
+  margin: .28rem 0 0;
+  font-size: 1.28rem;
+  font-weight: 740;
+  letter-spacing: .01em;
+}
+.noc-path {
+  margin: .12rem 0 0;
+  color: #8b9aab;
+  font-size: .75rem;
+}
+.noc-racks {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: hidden;
+  padding-top: .35rem;
+}
+.noc-strip {
+  --row-h: min(32vh, 390px);
+  margin: 0 auto;
+}
+.noc-cab { align-items: center; }
+.noc-rack-name {
+  text-align: center;
+  font-size: .68rem;
+  color: #8b9aab;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noc-graphs {
+  flex: 0 0 auto;
+  height: 26vh;
+  min-height: 148px;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: .6rem;
+  padding: 0 .75rem .15rem;
+}
+.noc-graph {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: rgba(12, 18, 28, .92);
+  border: 1px solid #243042;
+  border-radius: 10px;
+  padding: .32rem .55rem .2rem;
+}
+.noc-graph h3 {
+  margin: 0;
+  font-size: .68rem;
+  font-weight: 720;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #8b9aab;
+}
+.noc-graph canvas {
+  display: block;
+  width: 100%;
+  height: calc(26vh - 2.15rem);
+  min-height: 96px;
+}
+.noc-foot {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .28rem 1.1rem .45rem;
+  color: #8b9aab;
+  font-size: .75rem;
+}
+@media (max-height: 820px) {
+  .noc-temp { font-size: 1.55rem; }
+  .noc-head h2 { font-size: 1.05rem; }
+  .noc-clock { font-size: 1rem; }
+  .noc-strip { --row-h: min(24vh, 260px); }
+  .noc-graphs { height: 23vh; min-height: 120px; }
+  .noc-graph canvas { height: calc(23vh - 2rem); }
+}

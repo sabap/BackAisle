@@ -17,6 +17,7 @@ require __DIR__ . '/../app/import_pp.php';
 require __DIR__ . '/../app/vendor_api.php';
 require __DIR__ . '/../app/org.php';
 require __DIR__ . '/../app/racks.php';
+require __DIR__ . '/../app/noc.php';
 require __DIR__ . '/../app/templates.php';
 require __DIR__ . '/../app/parts.php';
 require __DIR__ . '/../app/snmp_page.php';
@@ -60,6 +61,14 @@ if ($path === '/logout') {
 
 if ($path === '/api/health') {
     page_api_health($db);
+    exit;
+}
+if ($path === '/noc') {
+    page_noc($db);
+    exit;
+}
+if ($path === '/api/noc') {
+    page_api_noc($db);
     exit;
 }
 

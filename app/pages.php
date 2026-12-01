@@ -2477,6 +2477,18 @@ function page_admin(PDO $db, array $user): void {
         header('Location: ' . ba_href('/admin#support'));
         exit;
     }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['noc_save'])) {
+        try {
+            ba_noc_save($db);
+            $_SESSION['ba_flash'] = 'NOC wall settings saved.';
+            $_SESSION['ba_flash_type'] = 'ok';
+        } catch (Throwable $e) {
+            $_SESSION['ba_flash'] = $e->getMessage();
+            $_SESSION['ba_flash_type'] = 'err';
+        }
+        header('Location: ' . ba_href('/admin#noc'));
+        exit;
+    }
     $updMsg = '';
     $updFlash = 'ok';
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['updates_save'])) {
@@ -2700,6 +2712,67 @@ function page_admin(PDO $db, array $user): void {
       </div>
     </section>
     <?php ba_diag_admin_section($db); ?>
+    <?php
+      $nocCfg = ba_noc_settings($db);
+      $nocUrl = ba_noc_absolute_url((string)$nocCfg['token']);
+    ?>
+    <section class="ucard" id="noc">
+      <div class="ucard-head">
+        <h3>NOC wall</h3>
+        <div class="head-actions">
+          <a class="btn" href="<?= h($nocUrl) ?>" target="_blank" rel="noopener">Open NOC wall</a>
+          <button type="button" class="btn" id="noc-copy">Copy link</button>
+        </div>
+      </div>
+      <div class="ucard-body">
+        <p class="muted">The wall does not ask for a login. Open the address below on a display, including a UniFi Connect Display Pro.</p>
+        <p class="muted" style="word-break:break-all">Address: <code id="noc-url"><?= h($nocUrl) ?></code></p>
+        <p class="muted">Each closet is the front of its racks. The number above the closet is the newest temperature sample. A warning lights yellow. A critical alarm lights red. The graphs match the Dashboard.</p>
+        <p class="muted">Speed, angle, and zoom apply on the next refresh. A new closet, rack, or unit loads the page again.</p>
+        <form method="post" action="<?= h(ba_href('/admin')) ?>" class="stack">
+          <label class="switch">
+            <input type="checkbox" name="noc_auto_rotate" value="1" <?= $nocCfg['auto_rotate'] ? 'checked' : '' ?>>
+            <span class="switch-ui" aria-hidden="true"></span>
+            <span class="switch-label">Turn the carousel</span>
+          </label>
+          <p class="muted">When this is off, the closets stay at the current angle.</p>
+          <label for="noc_rotate_sec">Seconds for one full turn <output id="noc_rotate_out"><?= (int)$nocCfg['rotate_sec'] ?></output></label>
+          <input id="noc_rotate_sec" name="noc_rotate_sec" type="range" min="15" max="240" step="1" value="<?= (int)$nocCfg['rotate_sec'] ?>" style="width:100%">
+          <label for="noc_tilt_pct">Viewing angle <output id="noc_tilt_out"><?= (int)$nocCfg['tilt_pct'] ?></output></label>
+          <input id="noc_tilt_pct" name="noc_tilt_pct" type="range" min="0" max="100" step="1" value="<?= (int)$nocCfg['tilt_pct'] ?>" style="width:100%">
+          <p class="muted">0 faces the closets straight on. 100 tips the carousel back.</p>
+          <label for="noc_zoom_pct">Zoom <output id="noc_zoom_out"><?= (int)$nocCfg['zoom_pct'] ?></output></label>
+          <input id="noc_zoom_pct" name="noc_zoom_pct" type="range" min="0" max="100" step="1" value="<?= (int)$nocCfg['zoom_pct'] ?>" style="width:100%">
+          <p class="muted">0 is farther away. 100 is closer.</p>
+          <label for="noc_access_token">Display token</label>
+          <input id="noc_access_token" name="noc_access_token" type="text" value="<?= h((string)$nocCfg['token']) ?>" maxlength="128" autocomplete="off" spellcheck="false">
+          <p class="muted">Leave the token empty when anyone who can reach the address may view the wall. Set a token when the link should stay private.</p>
+          <label><input type="checkbox" name="noc_token_regenerate" value="1"> Generate a new token on save. The previous link stops working.</label>
+          <button name="noc_save" value="1">Save NOC wall</button>
+        </form>
+      </div>
+    </section>
+    <script>
+    (function () {
+      function bind(id, outId) {
+        var el = document.getElementById(id);
+        var out = document.getElementById(outId);
+        if (!el || !out) return;
+        el.addEventListener('input', function () { out.textContent = el.value; });
+      }
+      bind('noc_rotate_sec', 'noc_rotate_out');
+      bind('noc_tilt_pct', 'noc_tilt_out');
+      bind('noc_zoom_pct', 'noc_zoom_out');
+      var copy = document.getElementById('noc-copy');
+      var url = document.getElementById('noc-url');
+      if (!copy || !url) return;
+      copy.addEventListener('click', function () {
+        var text = url.textContent || '';
+        if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+        navigator.clipboard.writeText(text).then(function () { copy.textContent = 'Copied'; });
+      });
+    })();
+    </script>
       <form method="post" class="ucard stack">
         <div class="ucard-head"><h3>Default thresholds</h3></div>
         <div class="ucard-body">
@@ -2889,8 +2962,7 @@ function page_api_series(PDO $db): void {
     ]);
 }
 
-function page_api_dashboard(PDO $db): void {
-    header('Content-Type: application/json');
+function ba_dashboard_series(PDO $db, bool $withRanks = true): array {
     $power = [];
     $temp = [];
     $humid = [];
@@ -2927,8 +2999,17 @@ function page_api_dashboard(PDO $db): void {
             $humid[] = ['t' => $r['h'], 'v' => ba_chart_num($r['rh'] ?? null, true)];
         }
     }
-    [$hottest, $powerTop] = ba_dashboard_ranks($db);
-    echo json_encode(['power' => $power, 'temp' => $temp, 'humid' => $humid, 'hottest' => $hottest, 'power_top' => $powerTop]);
+    $hottest = [];
+    $powerTop = [];
+    if ($withRanks) {
+        [$hottest, $powerTop] = ba_dashboard_ranks($db);
+    }
+    return ['power' => $power, 'temp' => $temp, 'humid' => $humid, 'hottest' => $hottest, 'power_top' => $powerTop];
+}
+
+function page_api_dashboard(PDO $db): void {
+    header('Content-Type: application/json');
+    echo json_encode(ba_dashboard_series($db));
 }
 
 /** Top IDFs by temperature and watts. Built in PHP so a missing group_id or SQL Server column case cannot blank the cards. */

@@ -27,6 +27,7 @@ function ba_href(string $pathAndQuery): string {
         '/home' => '/home.php',
         '/login' => '/login.php',
         '/logout' => '/logout.php',
+        '/api/noc' => '/api_noc.php',
     ];
     if (isset($special[$path])) {
         $base = $special[$path];
@@ -95,6 +96,8 @@ function ba_request_path(): string {
         'snmp.php' => '/snmp',
         'models.php' => '/models',
         'api_health.php' => '/api/health',
+        'api_noc.php' => '/api/noc',
+        'noc.php' => '/noc',
         'api_series.php' => '/api/series',
         'api_dashboard.php' => '/api/dashboard',
         'api_notify.php' => '/api/notify',
