@@ -2728,8 +2728,9 @@ function page_admin(PDO $db, array $user): void {
         <p class="muted">The wall does not ask for a login. Open the address below on a display, including a UniFi Connect Display Pro.</p>
         <p class="muted" style="word-break:break-all">Address: <code id="noc-url"><?= h($nocUrl) ?></code></p>
         <p class="muted">Each closet is the front of its racks. The number above the closet is the newest temperature sample. A warning lights yellow. A critical alarm lights red. The graphs match the Dashboard.</p>
-        <p class="muted">Speed, angle, and zoom apply on the next refresh. A new closet, rack, or unit loads the page again.</p>
-        <form method="post" action="<?= h(ba_href('/admin')) ?>" class="stack">
+        <p class="muted">The preview follows the sliders before you save. The display uses the saved speed, angle, and zoom on its next refresh. A new closet, rack, or unit loads the wall again.</p>
+        <div class="noc-admin-split">
+        <form method="post" action="<?= h(ba_href('/admin')) ?>" class="stack" id="noc-form">
           <label class="switch">
             <input type="checkbox" name="noc_auto_rotate" value="1" <?= $nocCfg['auto_rotate'] ? 'checked' : '' ?>>
             <span class="switch-ui" aria-hidden="true"></span>
@@ -2750,8 +2751,23 @@ function page_admin(PDO $db, array $user): void {
           <label><input type="checkbox" name="noc_token_regenerate" value="1"> Generate a new token on save. The previous link stops working.</label>
           <button name="noc_save" value="1">Save NOC wall</button>
         </form>
+        <div class="noc-admin-preview">
+          <p class="muted">Preview. Save NOC wall to keep this view on the display.</p>
+          <div class="noc-admin-frame" id="nocPreviewFrame">
+            <iframe id="nocPreview" title="NOC wall preview" src="<?= h($nocUrl) ?>" loading="lazy" tabindex="-1"></iframe>
+          </div>
+        </div>
+        </div>
       </div>
     </section>
+    <style>
+      .noc-admin-split { display:grid; grid-template-columns:minmax(18rem,26rem) minmax(0,1fr); gap:1.25rem; align-items:start; }
+      .noc-admin-split > form.stack { max-width:none; }
+      .noc-admin-preview { min-width:0; }
+      .noc-admin-frame { position:relative; width:100%; max-width:960px; aspect-ratio:16/9; overflow:hidden; border-radius:10px; border:1px solid var(--line); background:#05080f; }
+      .noc-admin-frame iframe { position:absolute; left:0; top:0; width:1920px; height:1080px; border:0; transform-origin:0 0; pointer-events:none; }
+      @media (max-width:980px) { .noc-admin-split { grid-template-columns:1fr; } }
+    </style>
     <script>
     (function () {
       function bind(id, outId) {
@@ -2763,6 +2779,51 @@ function page_admin(PDO $db, array $user): void {
       bind('noc_rotate_sec', 'noc_rotate_out');
       bind('noc_tilt_pct', 'noc_tilt_out');
       bind('noc_zoom_pct', 'noc_zoom_out');
+      var frame = document.getElementById('nocPreview');
+      var box = document.getElementById('nocPreviewFrame');
+      function previewPayload() {
+        var rotate = document.getElementById('noc_rotate_sec');
+        var tilt = document.getElementById('noc_tilt_pct');
+        var zoom = document.getElementById('noc_zoom_pct');
+        var form = document.getElementById('noc-form');
+        var spin = form ? form.querySelector('input[name="noc_auto_rotate"]') : null;
+        return {
+          type: 'backaisle-noc-preview',
+          autoRotate: !!(spin && spin.checked),
+          rotateSec: rotate ? Number(rotate.value) : 70,
+          tiltPct: tilt ? Number(tilt.value) : 30,
+          zoomPct: zoom ? Number(zoom.value) : 64
+        };
+      }
+      function sendPreview() {
+        if (!frame || !frame.contentWindow) return;
+        frame.contentWindow.postMessage(previewPayload(), window.location.origin);
+      }
+      function fitPreview() {
+        if (!box || !frame) return;
+        var w = box.clientWidth || 0;
+        if (w < 40) return;
+        var scale = w / 1920;
+        frame.style.transform = 'scale(' + scale + ')';
+        box.style.height = Math.round(1080 * scale) + 'px';
+      }
+      ['noc_rotate_sec', 'noc_tilt_pct', 'noc_zoom_pct'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('input', sendPreview);
+      });
+      var form = document.getElementById('noc-form');
+      var spin = form ? form.querySelector('input[name="noc_auto_rotate"]') : null;
+      if (spin) spin.addEventListener('change', sendPreview);
+      window.addEventListener('message', function (ev) {
+        if (ev.origin !== window.location.origin) return;
+        if (!ev.data || ev.data.type !== 'backaisle-noc-preview-ready') return;
+        if (!frame || ev.source !== frame.contentWindow) return;
+        sendPreview();
+      });
+      if (frame) frame.addEventListener('load', function () { fitPreview(); sendPreview(); });
+      window.addEventListener('resize', fitPreview);
+      if (window.ResizeObserver && box) new ResizeObserver(fitPreview).observe(box);
+      fitPreview();
       var copy = document.getElementById('noc-copy');
       var url = document.getElementById('noc-url');
       if (!copy || !url) return;

@@ -177,11 +177,15 @@
     var zoom = viewZoom();
     if (zoom < 0.2) zoom = 0.2;
     var tiltDeg = tiltPct * 0.4;
-    // Screen radii. The focused closet stays put. The ring spreads behind it.
+    // Screen radii. The focused closet stays put at the default zoom.
+    // The zoom slider scales that fitted picture.
+    var fitted = 0.62 + 0.64 * 0.7;
+    var gain = zoom / fitted;
+    if (!isFinite(gain) || gain < 0.2) gain = 0.2;
     var rx = Math.max(220, stageW * 0.40) / zoom;
     var ry = Math.max(90, Math.min(stageH * 0.20, 170)) / zoom;
     var focusLocal = focusScale / zoom;
-    return { rx: rx, ry: ry, focusLocal: focusLocal, zoom: zoom, tiltDeg: tiltDeg };
+    return { rx: rx, ry: ry, focusLocal: focusLocal, zoom: zoom, gain: gain, tiltDeg: tiltDeg };
   }
 
   function place() {
@@ -208,7 +212,7 @@
     }
     var metrics = wheelMetrics(stage ? (stage.clientWidth || 1280) : 1280, stage ? (stage.clientHeight || 640) : 640);
     if (stage) stage.style.perspective = '1800px';
-    ring.style.transform = 'scale(' + metrics.zoom.toFixed(3) + ') rotateX(' + metrics.tiltDeg.toFixed(2) + 'deg)';
+    ring.style.transform = 'scale(' + (metrics.zoom * metrics.gain).toFixed(3) + ') rotateX(' + metrics.tiltDeg.toFixed(2) + 'deg)';
     var step = 360 / n;
     for (var i = 0; i < n; i++) {
       var deg = normDeg(angle + step * i);
@@ -315,6 +319,21 @@
   }
 
   var alertSig = '';
+  var previewHold = false;
+
+  function applyPreview(data) {
+    if (!data || data.type !== 'backaisle-noc-preview') return;
+    previewHold = true;
+    if (typeof data.autoRotate === 'boolean') auto = data.autoRotate;
+    if (data.rotateSec != null) rotateSec = clamp(data.rotateSec, 15, 240, rotateSec);
+    if (data.tiltPct != null) tiltPct = clamp(data.tiltPct, 0, 100, tiltPct);
+    if (data.zoomPct != null) zoomPct = clamp(data.zoomPct, 0, 100, zoomPct);
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) return;
+    applyPreview(ev.data);
+  });
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -414,10 +433,12 @@
         window.location.reload();
         return;
       }
-      if (typeof data.auto_rotate === 'boolean') auto = data.auto_rotate;
-      if (data.rotate_sec != null) rotateSec = clamp(data.rotate_sec, 15, 240, rotateSec);
-      if (data.tilt_pct != null) tiltPct = clamp(data.tilt_pct, 0, 100, tiltPct);
-      if (data.zoom_pct != null) zoomPct = clamp(data.zoom_pct, 0, 100, zoomPct);
+      if (!previewHold) {
+        if (typeof data.auto_rotate === 'boolean') auto = data.auto_rotate;
+        if (data.rotate_sec != null) rotateSec = clamp(data.rotate_sec, 15, 240, rotateSec);
+        if (data.tilt_pct != null) tiltPct = clamp(data.tilt_pct, 0, 100, tiltPct);
+        if (data.zoom_pct != null) zoomPct = clamp(data.zoom_pct, 0, 100, zoomPct);
+      }
       power = data.power || [];
       tempSeries = data.temp || [];
       humid = data.humid || [];
@@ -434,6 +455,9 @@
   }
 
   renderAlerts(boot.alerts);
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ type: 'backaisle-noc-preview-ready' }, window.location.origin);
+  }
   tickClock();
   stamp();
   window.setInterval(tickClock, 1000);

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.132] - 2026-12-02
+
+- Admin, NOC wall shows a preview of the wall beside the controls. The turn switch, the speed, the viewing angle, and the zoom update that preview before you save. Save NOC wall keeps the view. The display uses the saved values on its next refresh.
+- The zoom slider scales the wheel. The default zoom keeps the focused closet at its current size. A lower zoom pulls back so more of the ring shows. A higher zoom brings the focused closet closer.
+- Signed-in pages use app.css?v=layout23. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.131] - 2026-12-01
 
 - The NOC wall lists the ten most recent alerts on the left, just above the graphs. The list overlaps the near side of the wheel and stays clear of the focused closet. The cards are translucent, so the wheel still shows through them.
