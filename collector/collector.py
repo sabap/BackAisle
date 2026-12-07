@@ -994,11 +994,26 @@ async def poll_cycle(secrets, climate=False, only_ids: list[int] | None = None):
     )
 
 
+def _run_cdp_pass() -> None:
+    from cdp_job import run_cdp_pass
+
+    run_cdp_pass()
+
+
+async def _cdp_background() -> None:
+    try:
+        await asyncio.to_thread(_run_cdp_pass)
+    except Exception:
+        log("cdp pass error")
+
+
 async def daemon(secrets):
     pool = WorkerPool(secrets)
     last_housekeep = 0.0
     last_log = 0.0
     last_n = 0
+    last_cdp = time.time()
+    cdp_task = None
     log("snmp worker pool ready")
     while True:
         t0 = time.time()
@@ -1026,6 +1041,11 @@ async def daemon(secrets):
                     f"ok={pool.ok} fail={pool.fail} timeout={pool.timeouts}"
                 )
                 last_log = t0
+            if cdp_task is not None and cdp_task.done():
+                cdp_task = None
+            if cdp_task is None and t0 - last_cdp >= 60:
+                last_cdp = t0
+                cdp_task = asyncio.create_task(_cdp_background())
             write_heartbeat({
                 "ok": pool.ok,
                 "fail": pool.fail,

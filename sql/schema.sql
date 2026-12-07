@@ -603,3 +603,35 @@ CREATE TABLE notify_system (
   updated_at NVARCHAR(32) NOT NULL
 );
 GO
+IF COL_LENGTH('devices', 'switch_role') IS NULL ALTER TABLE devices ADD switch_role NVARCHAR(16) NULL;
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_links')
+CREATE TABLE switch_links (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  device_id INT NOT NULL,
+  local_ifindex INT NULL,
+  local_port NVARCHAR(128) NULL,
+  neighbor_device_id INT NULL,
+  neighbor_name NVARCHAR(255) NULL,
+  neighbor_ip NVARCHAR(64) NULL,
+  neighbor_port NVARCHAR(128) NULL,
+  platform NVARCHAR(128) NULL,
+  capabilities INT NULL,
+  source NVARCHAR(16) NOT NULL CONSTRAINT DF_switch_links_source DEFAULT 'cdp',
+  seen_at NVARCHAR(32) NOT NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_switch_links_device' AND object_id = OBJECT_ID(N'switch_links'))
+  CREATE INDEX ix_switch_links_device ON switch_links(device_id);
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_walk')
+CREATE TABLE switch_walk (
+  device_id INT NOT NULL PRIMARY KEY,
+  requested INT NOT NULL CONSTRAINT DF_switch_walk_req DEFAULT 0,
+  last_attempt NVARCHAR(32) NULL,
+  last_success NVARCHAR(32) NULL,
+  error_class NVARCHAR(32) NULL,
+  neighbor_count INT NULL,
+  switch_count INT NULL
+);
+GO

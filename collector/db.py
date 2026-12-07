@@ -666,6 +666,61 @@ def _add_col(con: sqlite3.Connection, table: str, col: str, spec: str) -> None:
         con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {spec}")
 
 
+def ensure_cdp_schema(con) -> None:
+    """Link rows and the core flag. Safe to run on every collector start."""
+    if is_sqlsrv():
+        statements = (
+            "IF COL_LENGTH('devices','switch_role') IS NULL ALTER TABLE devices ADD switch_role NVARCHAR(16) NULL",
+            "IF OBJECT_ID('dbo.switch_links','U') IS NULL CREATE TABLE switch_links ("
+            "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, local_ifindex INT NULL, "
+            "local_port NVARCHAR(128) NULL, neighbor_device_id INT NULL, neighbor_name NVARCHAR(255) NULL, "
+            "neighbor_ip NVARCHAR(64) NULL, neighbor_port NVARCHAR(128) NULL, platform NVARCHAR(128) NULL, "
+            "capabilities INT NULL, source NVARCHAR(16) NOT NULL CONSTRAINT DF_switch_links_source DEFAULT 'cdp', "
+            "seen_at NVARCHAR(32) NOT NULL)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_links_device' AND object_id=OBJECT_ID(N'switch_links')) "
+            "CREATE INDEX ix_switch_links_device ON switch_links(device_id)",
+            "IF OBJECT_ID('dbo.switch_walk','U') IS NULL CREATE TABLE switch_walk ("
+            "device_id INT NOT NULL PRIMARY KEY, requested INT NOT NULL CONSTRAINT DF_switch_walk_req DEFAULT 0, "
+            "last_attempt NVARCHAR(32) NULL, last_success NVARCHAR(32) NULL, error_class NVARCHAR(32) NULL, "
+            "neighbor_count INT NULL, switch_count INT NULL)",
+        )
+        for stmt in statements:
+            try:
+                con.execute(stmt)
+            except Exception:
+                pass
+        return
+    _add_col(con, "devices", "switch_role", "TEXT")
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_links (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            local_ifindex INTEGER,
+            local_port TEXT,
+            neighbor_device_id INTEGER,
+            neighbor_name TEXT,
+            neighbor_ip TEXT,
+            neighbor_port TEXT,
+            platform TEXT,
+            capabilities INTEGER,
+            source TEXT NOT NULL DEFAULT 'cdp',
+            seen_at TEXT NOT NULL
+        )"""
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS ix_switch_links_device ON switch_links(device_id)")
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_walk (
+            device_id INTEGER PRIMARY KEY,
+            requested INTEGER NOT NULL DEFAULT 0,
+            last_attempt TEXT,
+            last_success TEXT,
+            error_class TEXT,
+            neighbor_count INTEGER,
+            switch_count INTEGER
+        )"""
+    )
+
+
 def init_db(con=None):
     own = con is None
     con = con or connect()
@@ -691,6 +746,7 @@ def init_db(con=None):
                 con.execute(stmt)
             except Exception:
                 pass
+        ensure_cdp_schema(con)
         if own:
             return con
         return con
@@ -708,6 +764,7 @@ def init_db(con=None):
     _add_col(con, "devices", "manufacturer", "TEXT")
     _add_col(con, "devices", "template_id", "INTEGER")
     _add_col(con, "devices", "agent_firmware", "TEXT")
+    ensure_cdp_schema(con)
     _add_col(con, "samples", "power_w", "REAL")
     _add_col(con, "samples_hourly", "power_avg", "REAL")
     _add_col(con, "events", "source", "TEXT")

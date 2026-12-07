@@ -1945,6 +1945,9 @@ function ba_render_device_stage(array $r, array $faces, string $deptName): void
 }
 
 function page_device(PDO $db, array $user): void {
+    if (function_exists('ba_ensure_topology_schema')) {
+        ba_ensure_topology_schema($db);
+    }
     ba_ensure_model_schema($db);
     if (function_exists('ba_ensure_parts_schema')) {
         ba_ensure_parts_schema($db);
@@ -2138,6 +2141,8 @@ function page_device(PDO $db, array $user): void {
                     $_POST['warranty_replace_by']?:null, isset($_POST['sensor_expected'])?1:0, isset($_POST['enabled'])?1:0,
                     $gid, $sid, $wid, $kind, $rid, $pos, $uh, $face, $tid, $onFloorSave, $id,
                 ]);
+            $switchRole = ($kind === 'switch' && (string)($_POST['switch_role'] ?? '') === 'core') ? 'core' : null;
+            $db->prepare('UPDATE devices SET switch_role=? WHERE id=?')->execute([$switchRole, $id]);
             $mpRaw = trim((string)($_POST['model_profile_id'] ?? ''));
             $mpid = $mpRaw === '' ? null : (int)$mpRaw;
             if ($mpid !== null && $mpid < 1) {
@@ -2326,6 +2331,10 @@ function page_device(PDO $db, array $user): void {
         </div>
         <p class="muted">Apply copies manufacturer, model, kind, U height, face, ports, VA, credentials, and the model profile from the template. Installed parts stay as they are. Primary form stays on the template and decides whether floor pictures turn.</p>
         <label>Kind</label><select name="kind" id="device-kind"><?= ba_kind_options($r['kind'] ?? 'ups') ?></select>
+        <div id="switch-role-field"<?= strtolower(trim((string)($r['kind'] ?? ''))) === 'switch' ? '' : ' hidden' ?>>
+          <label><input type="checkbox" name="switch_role" value="core"<?= strtolower(trim((string)ba_col($r, 'switch_role', ''))) === 'core' ? ' checked' : '' ?>> Core switch</label>
+          <p class="muted">Core switches sit on the top row of the topology map. Leave this off for an edge switch. <a href="<?= h(ba_href('/topology')) ?>">Open the topology map</a>.</p>
+        </div>
         <?php
           $placementNow = 'none';
           if ((int)ba_col($r, 'on_floor', 0) === 1 && (int)($r['rack_id'] ?? 0) < 1) $placementNow = 'floor';
@@ -2362,6 +2371,7 @@ function page_device(PDO $db, array $user): void {
           var rack = document.getElementById("placement-rack-fields");
           var note = document.getElementById("placement-floor-note");
           var kind = document.getElementById("device-kind");
+          var role = document.getElementById("switch-role-field");
           if (!sel || !rack || !note) return;
           function paint() {
             var ups = !kind || kind.value === "ups";
@@ -2370,6 +2380,7 @@ function page_device(PDO $db, array $user): void {
             if (!ups && sel.value === "floor") sel.value = "none";
             rack.hidden = sel.value !== "rack";
             note.hidden = sel.value !== "floor";
+            if (role) role.hidden = !kind || kind.value !== "switch";
           }
           sel.addEventListener("change", paint);
           if (kind) kind.addEventListener("change", paint);

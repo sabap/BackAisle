@@ -86,6 +86,7 @@ function ba_request_path(): string {
         'events.php' => '/events',
         'devices.php' => '/devices',
         'device.php' => '/device',
+        'topology.php' => '/topology',
         'templates.php' => '/templates',
         'admin.php' => '/admin',
         'users.php' => '/users',

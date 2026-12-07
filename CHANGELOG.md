@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.133] - 2026-12-07
+
+- Topology sits next to Inventory. Core switches are on the top row. Every other switch is an edge until you mark it as a core on the device. A neighbor that is not in inventory is a dashed box. Neighbors that are not switches stay off the map.
+- The switch form has Core switch. Leave it off for an edge switch.
+- Lines come from Cisco CDP. The collector reads neighbors about every 30 minutes, and that read stays off the UPS poll. Read neighbors asks for a pass on the next collector check. The page does not send SNMP. A failed read keeps the last good links. A scheduled read runs only for an enabled switch that has an address and an SNMPv3 profile.
+- Until a read succeeds, the page lists the switches in inventory and says no neighbors have been read. The neighbor tables are created when the site opens after the update, and again when the collector reloads.
+- The map asks you to sign in. The public status page is unchanged.
+- Signed-in pages use app.css?v=layout23. The topology page also uses topology.css?v=topo1. Login stays layout6.
+- The collector reloads when collector.py is newer than the running process. The writer does not need a restart.
+
 ## [0.5.132] - 2026-12-02
 
 - Admin, NOC wall shows a preview of the wall beside the controls. The turn switch, the speed, the viewing angle, and the zoom update that preview before you save. Save NOC wall keeps the view. The display uses the saved values on its next refresh.

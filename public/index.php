@@ -18,6 +18,7 @@ require __DIR__ . '/../app/vendor_api.php';
 require __DIR__ . '/../app/org.php';
 require __DIR__ . '/../app/racks.php';
 require __DIR__ . '/../app/noc.php';
+require __DIR__ . '/../app/topology.php';
 require __DIR__ . '/../app/templates.php';
 require __DIR__ . '/../app/parts.php';
 require __DIR__ . '/../app/snmp_page.php';
@@ -109,6 +110,9 @@ switch ($path) {
         break;
     case '/devices':
         page_devices($db, $user);
+        break;
+    case '/topology':
+        page_topology($db, $user);
         break;
     case '/templates':
         page_templates($db, $user);

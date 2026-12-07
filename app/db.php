@@ -119,6 +119,7 @@ function ba_schema_fingerprint(): string
         'app/templates.php',
         'app/webcred.php',
         'app/vendor_api.php',
+        'app/topology.php',
     ];
     $parts = [];
     foreach ($rels as $rel) {
@@ -432,6 +433,9 @@ function ba_db_ensure(PDO $pdo): void
     }
     if (function_exists('ba_ensure_integration_schema')) {
         ba_ensure_integration_schema($pdo);
+    }
+    if (function_exists('ba_ensure_topology_schema')) {
+        ba_ensure_topology_schema($pdo);
     }
     if ($ready) {
         try {

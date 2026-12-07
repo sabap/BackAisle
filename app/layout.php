@@ -28,6 +28,9 @@ function ba_layout_start(string $title, string $nav = 'fleet'): void {
   <link rel="icon" href="/assets/favicon-32.png?v=aisle1" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=aisle1">
   <link rel="stylesheet" href="/assets/app.css?v=layout23">
+  <?php if ($nav === 'topology'): ?>
+  <link rel="stylesheet" href="/assets/topology.css?v=topo1">
+  <?php endif; ?>
 </head>
 <body<?= ba_tech_mode() ? ' class="tech"' : '' ?>>
 <header class="top">
@@ -36,6 +39,7 @@ function ba_layout_start(string $title, string $nav = 'fleet'): void {
     <a class="<?= $nav==='dash'?'on':'' ?>" href="/index.php">Dashboard</a>
     <a class="<?= $nav==='idfs'?'on':'' ?>" href="/idfs.php">IDFs</a>
     <a class="<?= $nav==='devices'?'on':'' ?>" href="/devices.php">Inventory</a>
+    <a class="<?= $nav==='topology'?'on':'' ?>" href="/topology.php">Topology</a>
     <?php if (!ba_tech_mode()): ?>
     <a class="<?= $nav==='templates'?'on':'' ?>" href="/templates.php">Templates</a>
     <?php endif; ?>

@@ -1,0 +1,15 @@
+.topo-map { display: block; max-width: 100%; height: auto; background: #0e141c; border: 1px solid var(--line); border-radius: 10px; }
+.topo-line { fill: none; stroke: #5b9fd4; stroke-width: 2; }
+.topo-node { fill: #18212c; stroke: #3ddc97; stroke-width: 1.5; }
+.topo-core { stroke: #5b9fd4; }
+.topo-stub { fill: #121821; stroke: #8b9aab; stroke-dasharray: 4 3; }
+.topo-label { fill: #d7e0ea; font-size: 13px; font-family: "Segoe UI", sans-serif; }
+.topo-role { fill: #8b9aab; font-size: 11px; font-family: "Segoe UI", sans-serif; }
+.topo-links { margin: .4rem 0 1.2rem; padding-left: 1.2rem; }
+.topo-links ul { margin: .2rem 0 .6rem; color: var(--muted); }
+.topo-switches { width: 100%; border-collapse: collapse; }
+.topo-switches form { margin: 0; }
+.topo-switches td:last-child, .topo-switches th:last-child { text-align: right; }
+@media (max-width: 720px) {
+  .topo-switches { display: block; overflow-x: auto; }
+}
