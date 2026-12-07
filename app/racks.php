@@ -554,12 +554,12 @@ function ba_render_stack_lines(array $devices, string $face, int $units): void {
         $yBottom = max($ys);
         $xa = $fmt((float)$x);
         $xb = $fmt((float)($x - 16));
-        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#0b1220" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
-        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#d7e0ea" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#052e16" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#39ff14" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
         foreach ($ys as $y) {
             $yy = $fmt($y);
-            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#0b1220" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
-            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#d7e0ea" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#052e16" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#39ff14" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
         }
     }
     echo '</svg>';
@@ -2580,7 +2580,7 @@ function page_rack(PDO $db, array $user): void {
                 $uLabel = $d['position_u'] === null ? '—' : ($pos === $top ? (string)$pos : $pos.'–'.$top);
                 $kind = $d['kind'] ?? 'ups';
                 $name = $d['hostname'] ?: ($d['ip'] ?: ba_kind_label($kind));
-                $href = in_array($kind, ['ups', 'router'], true) ? ba_href('/device?id='.(int)$d['id']) : ba_href('/rack?id='.$id.'&item='.(int)$d['id']);
+                $href = (int)$d['id'] > 0 ? ba_href('/device?id='.(int)$d['id']) : ba_href('/rack?id='.$id);
                 if ($kind === 'ups') {
                     $st = ba_output_text(isset($d['output_status']) ? (int)$d['output_status'] : null).' · '.($d['comm_state'] ?: 'unknown');
                 } elseif ($kind === 'router') {

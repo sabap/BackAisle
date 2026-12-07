@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.135] - 2026-12-07
+
+- The stack connector on the rack picture is bright green. A dark green edge sits under it so the line still shows on a light photo and across a patch panel.
+- The name in the Devices card on a rack opens that device. This includes a switch, a patch panel, and any other unit on the rack.
+- Signed-in pages use app.css?v=layout23. The topology page also uses topology.css?v=topo1. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.134] - 2026-12-07
 
 - A switch can be marked as a VRRP pair. Checked switches sit together at the left of their row on the topology map. Mark both as core switches to keep the pair on the top row.
