@@ -2359,9 +2359,9 @@ function page_device(PDO $db, array $user): void {
         <label>Kind</label><select name="kind" id="device-kind"><?= ba_kind_options($r['kind'] ?? 'ups') ?></select>
         <div id="switch-role-field"<?= strtolower(trim((string)($r['kind'] ?? ''))) === 'switch' ? '' : ' hidden' ?>>
           <label><input type="checkbox" name="switch_role" value="core"<?= strtolower(trim((string)ba_col($r, 'switch_role', ''))) === 'core' ? ' checked' : '' ?>> Core switch</label>
-          <p class="muted">Core switches sit on the top row of the topology map. Leave this off for an edge switch. <a href="<?= h(ba_href('/topology')) ?>">Open the topology map</a>.</p>
+          <p class="muted">Core switches sit in the middle of the topology map. Leave this off for an edge switch. <a href="<?= h(ba_href('/topology')) ?>">Open the topology map</a>.</p>
           <label><input type="checkbox" name="switch_vrrp" value="1"<?= (int)ba_col($r, 'switch_vrrp', 0) === 1 ? ' checked' : '' ?>> VRRP pair</label>
-          <p class="muted">Check this on both switches in the pair. They sit next to each other on the topology map. Mark both as core switches to keep the pair on the top row.</p>
+          <p class="muted">Check this on both switches in the pair. They sit together in the middle of the topology map. Mark both as core switches to keep the pair in the middle.</p>
           <label><input type="checkbox" name="switch_stack" value="1"<?= (int)ba_col($r, 'switch_stack', 0) === 1 ? ' checked' : '' ?>> Switch stack</label>
           <p class="muted">This switch stays one inventory row. SNMP and management stay on this switch. GigabitEthernet1/0/20 is member 1, and GigabitEthernet2/0/20 is member 2. Each member keeps its own height and its own U. A patch panel can sit between members. When more than one member is placed, the rack picture draws a line through those U positions. Leave this off for a chassis or a switch that is not stacked.</p>
           <div id="switch-stack-fields">

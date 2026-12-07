@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.137] - 2026-12-07
+
+- Core switches sit in the middle of the topology map. Every other switch is a dot. A VRRP pair sits together in the middle. Mark both as core switches to keep the pair in the middle. A neighbor that is not in inventory is a hollow dot. Hover a dot for the name.
+- The map fits the page. It does not add a horizontal scroll bar. The links list and the switch table stay below the map.
+- A glow moves along each CDP line, the dots drift a little, and the core rings pulse. The moving glow is not a traffic reading. A browser that asks for less motion leaves the animation off.
+- The map stays on Topology. The public status page is unchanged.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo3. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.136] - 2026-12-07
 
 - The topology map keeps its height. A map with core and edge rows is 320 pixels tall, and each switch stays a full box. When the map is wider than the page, scroll sideways to see the rest.
