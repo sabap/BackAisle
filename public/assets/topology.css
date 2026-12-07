@@ -1,4 +1,5 @@
-.topo-map { display: block; max-width: 100%; height: auto; background: #0e141c; border: 1px solid var(--line); border-radius: 10px; }
+.topo-scroll { overflow-x: auto; max-width: 100%; margin: 0 0 1rem; }
+.topo-map { display: block; max-width: none; background: #0e141c; border: 1px solid var(--line); border-radius: 10px; }
 .topo-line { fill: none; stroke: #5b9fd4; stroke-width: 2; }
 .topo-node { fill: #18212c; stroke: #3ddc97; stroke-width: 1.5; }
 .topo-core { stroke: #5b9fd4; }

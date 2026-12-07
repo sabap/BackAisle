@@ -536,7 +536,9 @@ function ba_topology_svg(array $layout, array $pairs): string {
     }
     $boxW = (int)$layout['box_w'];
     $boxH = (int)$layout['box_h'];
-    $html = '<svg class="topo-map" width="' . (int)$layout['width'] . '" height="' . (int)$layout['height'] . '" viewBox="0 0 ' . (int)$layout['width'] . ' ' . (int)$layout['height'] . '" role="img" aria-label="Switch topology">';
+    $svgW = (int)$layout['width'];
+    $svgH = (int)$layout['height'];
+    $html = '<svg class="topo-map" width="' . $svgW . '" height="' . $svgH . '" style="width:' . $svgW . 'px;height:' . $svgH . 'px;max-width:none" viewBox="0 0 ' . $svgW . ' ' . $svgH . '" role="img" aria-label="Switch topology">';
     foreach ($pairs as $pair) {
         $a = $byKey[$pair['a']] ?? null;
         $b = $byKey[$pair['b']] ?? null;
@@ -693,7 +695,9 @@ function page_topology(PDO $db, array $user): void {
         ba_layout_end();
         return;
     }
+    echo '<div class="topo-scroll">';
     echo ba_topology_svg($layout, $built['pairs']);
+    echo '</div>';
     if ($built['pairs'] === [] && !$anyRead) {
         echo '<p>No switch neighbors have been read.</p>';
     }

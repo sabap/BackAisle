@@ -29,7 +29,7 @@ function ba_layout_start(string $title, string $nav = 'fleet'): void {
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png?v=aisle1">
   <link rel="stylesheet" href="/assets/app.css?v=layout23">
   <?php if ($nav === 'topology'): ?>
-  <link rel="stylesheet" href="/assets/topology.css?v=topo1">
+  <link rel="stylesheet" href="/assets/topology.css?v=topo2">
   <?php endif; ?>
 </head>
 <body<?= ba_tech_mode() ? ' class="tech"' : '' ?>>

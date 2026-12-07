@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.136] - 2026-12-07
+
+- The topology map keeps its height. A map with core and edge rows is 320 pixels tall, and each switch stays a full box. When the map is wider than the page, scroll sideways to see the rest.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo2. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.135] - 2026-12-07
 
 - The stack connector on the rack picture is bright green. A dark green edge sits under it so the line still shows on a light photo and across a patch panel.
