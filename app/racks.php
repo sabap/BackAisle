@@ -39,6 +39,9 @@ function ba_rack_devices(PDO $db, int $rackId): array {
     foreach ($rows as $row) {
         $out[] = array_change_key_case($row, CASE_LOWER);
     }
+    if (function_exists('ba_attach_stack_members')) {
+        return ba_attach_stack_members($db, $out);
+    }
     return $out;
 }
 
@@ -77,11 +80,38 @@ function ba_u_ranges_overlap(int $a0, int $ah, int $b0, int $bh): bool {
 
 function ba_slot_taken(array $occupants, int $pos, int $uh, string $face, ?int $skipId = null): ?array {
     foreach ($occupants as $d) {
-        if ($skipId && (int)$d['id'] === $skipId) continue;
-        if ($d['position_u'] === null) continue;
-        if (!ba_device_on_face($d, $face)) continue;
-        if (ba_u_ranges_overlap($pos, $uh, (int)$d['position_u'], max(1, (int)($d['u_height'] ?? 1)))) {
-            return $d;
+        $self = $skipId && (int)$d['id'] === $skipId;
+        if (!$self && ($d['position_u'] ?? null) !== null && ba_device_on_face($d, $face)) {
+            if (ba_u_ranges_overlap($pos, $uh, (int)$d['position_u'], max(1, (int)($d['u_height'] ?? 1)))) {
+                return $d;
+            }
+        }
+        if (!ba_device_on_face($d, $face)) {
+            continue;
+        }
+        foreach ($d['stack_members'] ?? [] as $member) {
+            if (!is_array($member)) {
+                continue;
+            }
+            $memberU = (int)($member['position_u'] ?? 0);
+            if ($memberU < 1) {
+                continue;
+            }
+            $memberH = max(1, (int)($member['u_height'] ?? 1));
+            if (!ba_u_ranges_overlap($pos, $uh, $memberU, $memberH)) {
+                continue;
+            }
+            $memberNo = (int)($member['member_no'] ?? 0);
+            return [
+                'id' => -1 * max(1, (int)($member['id'] ?? 1)),
+                'hostname' => 'Stack member ' . $memberNo,
+                'ip' => '',
+                'position_u' => $memberU,
+                'u_height' => $memberH,
+                'face' => (string)ba_col($d, 'face', 'both'),
+                'kind' => 'switch',
+                'stack_span' => 1,
+            ];
         }
     }
     return null;
@@ -190,6 +220,9 @@ function ba_rack_shift_plan(array $devices, int $units, int $deviceId, int $pos)
     }
     if (count($hits) === 1) {
         $other = $hits[0];
+        if (!empty($other['stack_span'])) {
+            return $blocked(ba_u_span_label($pos, $uh) . ' holds a stack member. Nothing was moved.');
+        }
         $otherId = (int)$other['id'];
         $oh = max(1, (int)($other['u_height'] ?? 1));
         $otherPos = $cur;
@@ -251,6 +284,44 @@ function ba_rack_shift_rows(PDO $db, int $rackId): array {
         $rows[] = array_change_key_case($row, CASE_LOWER);
     }
     $st->closeCursor();
+    if ($rows === [] || !function_exists('ba_stack_members_map')) {
+        return $rows;
+    }
+    $byId = [];
+    foreach ($rows as $index => $row) {
+        $byId[(int)$row['id']] = $index;
+    }
+    $map = ba_stack_members_map($db, array_keys($byId));
+    foreach ($map as $deviceId => $members) {
+        $parent = $rows[$byId[(int)$deviceId]] ?? null;
+        if (!is_array($parent)) {
+            continue;
+        }
+        $parentFace = strtolower(trim((string)($parent['face'] ?? 'both')));
+        if (!in_array($parentFace, ['front', 'rear', 'both'], true)) {
+            $parentFace = 'both';
+        }
+        foreach ($members as $member) {
+            if (!is_array($member)) {
+                continue;
+            }
+            $mid = (int)($member['id'] ?? 0);
+            $memberU = (int)($member['position_u'] ?? 0);
+            if ($mid < 1 || $memberU < 1) {
+                continue;
+            }
+            $rows[] = [
+                'id' => -$mid,
+                'hostname' => 'Stack member ' . (int)($member['member_no'] ?? 0),
+                'ip' => '',
+                'position_u' => $memberU,
+                'u_height' => max(1, (int)($member['u_height'] ?? 1)),
+                'face' => $parentFace,
+                'kind' => 'switch',
+                'stack_span' => 1,
+            ];
+        }
+    }
     return $rows;
 }
 
@@ -287,12 +358,31 @@ function ba_rack_shift_conflicts(array $devices, int $deviceId): bool {
 function ba_occupied_map(array $devices, string $face): array {
     $map = [];
     foreach ($devices as $d) {
-        if ($d['position_u'] === null) continue;
-        if (!ba_device_on_face($d, $face)) continue;
-        $start = (int)$d['position_u'];
-        $uh = max(1, (int)($d['u_height'] ?? 1));
-        for ($u = $start; $u < $start + $uh; $u++) {
-            $map[$u] = true;
+        if (!ba_device_on_face($d, $face)) {
+            continue;
+        }
+        if (($d['position_u'] ?? null) !== null) {
+            $start = (int)$d['position_u'];
+            $uh = max(1, (int)($d['u_height'] ?? 1));
+            for ($u = $start; $u < $start + $uh; $u++) {
+                $map[$u] = true;
+            }
+        }
+        if ((int)ba_col($d, 'switch_stack', 0) !== 1) {
+            continue;
+        }
+        foreach ($d['stack_members'] ?? [] as $member) {
+            if (!is_array($member)) {
+                continue;
+            }
+            $start = (int)($member['position_u'] ?? 0);
+            if ($start < 1) {
+                continue;
+            }
+            $uh = max(1, (int)($member['u_height'] ?? 1));
+            for ($u = $start; $u < $start + $uh; $u++) {
+                $map[$u] = true;
+            }
         }
     }
     return $map;
@@ -353,6 +443,128 @@ function ba_leaf_groups(array $groups): array {
     return $leaves;
 }
 
+/** @return list<array{member_no:int,position_u:int,u_height:int,primary:int}> */
+function ba_stack_face_spans(array $device, string $face): array {
+    if ((int)ba_col($device, 'switch_stack', 0) !== 1) {
+        return [];
+    }
+    if (!ba_device_on_face($device, $face)) {
+        return [];
+    }
+    $spans = [];
+    if (($device['position_u'] ?? null) !== null && $device['position_u'] !== '') {
+        $memberNo = (int)ba_col($device, 'switch_member', 0);
+        if ($memberNo < 1) {
+            $memberNo = 1;
+        }
+        $spans[] = [
+            'member_no' => $memberNo,
+            'position_u' => (int)$device['position_u'],
+            'u_height' => max(1, (int)($device['u_height'] ?? 1)),
+            'primary' => 1,
+        ];
+    }
+    foreach ($device['stack_members'] ?? [] as $member) {
+        if (!is_array($member)) {
+            continue;
+        }
+        $u = (int)($member['position_u'] ?? 0);
+        if ($u < 1) {
+            continue;
+        }
+        $spans[] = [
+            'member_no' => (int)($member['member_no'] ?? 0),
+            'position_u' => $u,
+            'u_height' => max(1, (int)($member['u_height'] ?? 1)),
+            'primary' => 0,
+        ];
+    }
+    return $spans;
+}
+
+function ba_render_stack_faces(array $rack, array $devices, string $face, int $units, bool $linked): void {
+    $units = max(1, $units);
+    $rackId = (int)($rack['id'] ?? 0);
+    foreach ($devices as $d) {
+        $spans = ba_stack_face_spans($d, $face);
+        if ($spans === []) {
+            continue;
+        }
+        $parent = $d['hostname'] ?: ($d['ip'] ?: 'Switch');
+        $pic = ba_rack_face_picture($d, $face);
+        $img = $pic !== '' ? '<img class="idf-dev-img" src="'.h($pic).'" alt="" draggable="false">' : '';
+        $href = '';
+        if ($linked && (int)($d['id'] ?? 0) > 0) {
+            $kind = (string)($d['kind'] ?? 'switch');
+            $toDevice = in_array($kind, ['ups', 'router'], true) && ($kind !== 'ups' || ($d['ip'] ?? '') !== '');
+            $href = $toDevice
+                ? ba_href('/device?id='.(int)$d['id'])
+                : ba_href('/rack?id='.$rackId.'&item='.(int)$d['id']);
+        }
+        $slotFace = h(ba_device_slot_face($d));
+        foreach ($spans as $span) {
+            if (!empty($span['primary'])) {
+                continue;
+            }
+            $pos = (int)$span['position_u'];
+            $uh = (int)$span['u_height'];
+            $bottom = (($pos - 1) / $units) * 100;
+            $hgt = ($uh / $units) * 100;
+            $topU = $pos + $uh - 1;
+            $uTxt = $pos === $topU ? 'U'.$pos : 'U'.$pos.'–'.$topU;
+            $name = 'member '.(int)$span['member_no'];
+            $title = h($parent.' · '.$name.' · '.$uTxt);
+            $style = ' style="bottom:'.$bottom.'%;height:'.$hgt.'%"';
+            $spanAttr = ' data-stack-span="1" data-u="'.$pos.'" data-uh="'.$uh.'" data-face="'.$slotFace.'" data-name="'.h('Stack member '.(int)$span['member_no']).'"';
+            $meta = '<span class="idf-dev-meta"><span class="idf-dev-name">'.h($name).'</span><span class="idf-dev-u">'.$uTxt.'</span></span>';
+            if ($href !== '') {
+                echo '<a class="idf-dev kind-switch" href="'.h($href).'"'.$spanAttr.$style.' title="'.$title.'">'.$img.$meta.'</a>';
+            } else {
+                echo '<div class="idf-dev kind-switch"'.$spanAttr.$style.' title="'.$title.'">'.$img.$meta.'</div>';
+            }
+        }
+    }
+}
+
+function ba_render_stack_lines(array $devices, string $face, int $units): void {
+    $groups = [];
+    foreach ($devices as $d) {
+        $spans = ba_stack_face_spans($d, $face);
+        if (count($spans) >= 2) {
+            $groups[] = $spans;
+        }
+    }
+    if ($groups === [] || !function_exists('ba_stack_center_y')) {
+        return;
+    }
+    $fmt = static function (float $n): string {
+        return number_format($n, 2, '.', '');
+    };
+    echo '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible">';
+    foreach ($groups as $index => $spans) {
+        $x = 86 - ($index * 6);
+        if ($x < 58) {
+            $x = 58;
+        }
+        $ys = [];
+        foreach ($spans as $span) {
+            $ys[] = ba_stack_center_y((int)$span['position_u'], (int)$span['u_height'], $units);
+        }
+        $yTop = min($ys);
+        $yBottom = max($ys);
+        $xa = $fmt((float)$x);
+        $xb = $fmt((float)($x - 16));
+        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#0b1220" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+        echo '<line x1="'.$xa.'" y1="'.$fmt($yTop).'" x2="'.$xa.'" y2="'.$fmt($yBottom).'" stroke="#d7e0ea" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+        foreach ($ys as $y) {
+            $yy = $fmt($y);
+            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#0b1220" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+            echo '<line x1="'.$xb.'" y1="'.$yy.'" x2="'.$xa.'" y2="'.$yy.'" stroke="#d7e0ea" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
+        }
+    }
+    echo '</svg>';
+}
+
 function ba_render_elevation(array $rack, array $devices, string $face, bool $compact, bool $admin, int $focusU = 0, bool $linked = true): void {
     $units = max(1, (int)$rack['u_height']);
     $occ = ba_occupied_map($devices, $face);
@@ -410,6 +622,13 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
         }
         $label = $d['hostname'] ?: ($d['ip'] ?: ba_kind_label($kind));
         $uTxt = $pos === $topU ? 'U'.$pos : 'U'.$pos.'–'.$topU;
+        if ((int)ba_col($d, 'switch_stack', 0) === 1) {
+            $memberNo = (int)ba_col($d, 'switch_member', 0);
+            if ($memberNo < 1) {
+                $memberNo = 1;
+            }
+            $uTxt .= ' · member '.$memberNo;
+        }
         $moveAttr = '';
         $moveClass = '';
         if ($movable) {
@@ -432,6 +651,8 @@ function ba_render_elevation(array $rack, array $devices, string $face, bool $co
             echo '<div class="'.$cls.'"'.$style.$title.'>'.$img.$meta.'</div>';
         }
     }
+    ba_render_stack_faces($rack, $devices, $face, $units, $linked);
+    ba_render_stack_lines($devices, $face, $units);
     echo '</div></div></div>';
 }
 
@@ -1480,6 +1701,10 @@ function page_idfs(PDO $db, array $user): void {
                 $used = 0;
                 foreach ($devs as $d) {
                     if ($d['position_u'] !== null) $used += max(1, (int)($d['u_height'] ?? 1));
+                    if ((int)ba_col($d, 'switch_stack', 0) !== 1) continue;
+                    foreach ($d['stack_members'] ?? [] as $member) {
+                        if (is_array($member)) $used += max(1, (int)($member['u_height'] ?? 1));
+                    }
                 }
                 $pct = (int)$rk['u_height'] ? round(100 * $used / (int)$rk['u_height']) : 0;
                 echo '<div class="idf-row-cab">';
@@ -1714,8 +1939,19 @@ function ba_rack_shift_script(): void {
         u: parseInt(el.getAttribute("data-u") || "0", 10),
         uh: Math.max(1, parseInt(el.getAttribute("data-uh") || "1", 10)),
         face: el.getAttribute("data-face") || "both",
-        name: el.getAttribute("data-name") || "That unit"
+        name: el.getAttribute("data-name") || "That unit",
+        stackSpan: false
       };
+    });
+    root.querySelectorAll("[data-stack-span]").forEach(function (el) {
+      var u = parseInt(el.getAttribute("data-u") || "0", 10);
+      var uh = Math.max(1, parseInt(el.getAttribute("data-uh") || "1", 10));
+      var face = el.getAttribute("data-face") || "both";
+      var name = el.getAttribute("data-name") || "Stack member";
+      if (!u) return;
+      var key = "span-" + u + "-" + uh + "-" + face + "-" + name;
+      if (map[key]) return;
+      map[key] = { id: key, u: u, uh: uh, face: face, name: name, stackSpan: true };
     });
     var list = [];
     Object.keys(map).forEach(function (key) { list.push(map[key]); });
@@ -1759,6 +1995,15 @@ function ba_rack_shift_script(): void {
     }
     if (hits.length === 1) {
       var other = hits[0];
+      if (other.stackSpan) {
+        return {
+          action: "blocked",
+          prompt: spanLabel(pos, self.uh) + " holds a stack member. Nothing was moved.",
+          other_id: 0,
+          position_u: pos,
+          id: id
+        };
+      }
       var otherPos = self.u;
       var fits = otherPos >= 1 && (otherPos + other.uh - 1) <= units;
       var still = fits && facesOverlap(self.face, other.face) && rangesOverlap(pos, self.uh, otherPos, other.uh);
@@ -2098,7 +2343,10 @@ function page_rack(PDO $db, array $user): void {
                 $did = (int)($_POST['device_id'] ?? 0);
                 $pos = (int)($_POST['position_u'] ?? 0);
                 $other = (int)($_POST['other_id'] ?? 0);
-                $plan = ba_rack_shift_plan($occupants, (int)$rack['u_height'], $did, $pos);
+                if ($did < 1) {
+                    throw new RuntimeException('That unit is not on this rack.');
+                }
+                $plan = ba_rack_shift_plan(ba_rack_shift_rows($db, $id), (int)$rack['u_height'], $did, $pos);
                 if ($plan['action'] === 'same') {
                     $msg = $plan['message'];
                 } elseif ($act === 'move_u' && $plan['action'] === 'move') {

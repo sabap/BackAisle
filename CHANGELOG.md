@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.134] - 2026-12-07
+
+- A switch can be marked as a VRRP pair. Checked switches sit together at the left of their row on the topology map. Mark both as core switches to keep the pair on the top row.
+- A switch can be marked as a stack. SNMP and management stay on that one switch. GigabitEthernet1/0/20 is member 1, and GigabitEthernet2/0/20 is member 2. Leave this off for a chassis or a switch that is not stacked.
+- Each stack member keeps its own height and its own U. A patch panel can sit between members. Bottom U and Height are the member named on this switch. The other members are separate rows on the same rack. A blank Bottom U skips a row. Turning Switch stack off removes those rows.
+- When more than one member is placed, the rack picture draws a line through those U positions. The line is drawn on top of the pictures. It shows on the closet rack strip, the rack front and rear, and the closet fronts on the NOC wall. One placed member does not draw a line.
+- Another unit cannot be placed on a stack member, and a drag onto that U is refused.
+- The member rows are created when the site opens after the update.
+- Signed-in pages use app.css?v=layout23. The topology page also uses topology.css?v=topo1. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.133] - 2026-12-07
 
 - Topology sits next to Inventory. Core switches are on the top row. Every other switch is an edge until you mark it as a core on the device. A neighbor that is not in inventory is a dashed box. Neighbors that are not switches stay off the map.

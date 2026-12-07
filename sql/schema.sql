@@ -605,6 +605,24 @@ CREATE TABLE notify_system (
 GO
 IF COL_LENGTH('devices', 'switch_role') IS NULL ALTER TABLE devices ADD switch_role NVARCHAR(16) NULL;
 GO
+IF COL_LENGTH('devices', 'switch_vrrp') IS NULL ALTER TABLE devices ADD switch_vrrp INT NULL;
+GO
+IF COL_LENGTH('devices', 'switch_stack') IS NULL ALTER TABLE devices ADD switch_stack INT NULL;
+GO
+IF COL_LENGTH('devices', 'switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL;
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_stack_members')
+CREATE TABLE switch_stack_members (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  device_id INT NOT NULL,
+  member_no INT NOT NULL,
+  position_u INT NOT NULL,
+  u_height INT NOT NULL
+);
+GO
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'ix_switch_stack_members_device' AND object_id = OBJECT_ID('switch_stack_members'))
+CREATE INDEX ix_switch_stack_members_device ON switch_stack_members(device_id);
+GO
 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_links')
 CREATE TABLE switch_links (
   id INT IDENTITY(1,1) PRIMARY KEY,

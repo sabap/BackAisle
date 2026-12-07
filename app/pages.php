@@ -2133,6 +2133,32 @@ function page_device(PDO $db, array $user): void {
                     exit;
                 }
             }
+            $switchRole = ($kind === 'switch' && (string)($_POST['switch_role'] ?? '') === 'core') ? 'core' : null;
+            $switchVrrp = ($kind === 'switch' && (string)($_POST['switch_vrrp'] ?? '') === '1') ? 1 : null;
+            $switchStack = ($kind === 'switch' && (string)($_POST['switch_stack'] ?? '') === '1') ? 1 : null;
+            if ($rid !== null && (int)$rid > 0 && $pos !== null && (int)$pos > 0) {
+                $slotFace = ($kind === '' || $kind === 'ups') ? 'both' : $face;
+                $memberSlot = ba_member_slot_error($db, (int)$id, (int)$rid, (int)$pos, $uh, $slotFace);
+                if ($memberSlot !== '') {
+                    header('Location: ' . ba_href('/device?id='.$id.'&err='.rawurlencode($memberSlot)));
+                    exit;
+                }
+            }
+            $stackErr = ba_stack_member_error(
+                $db,
+                (int)$id,
+                $kind,
+                $switchStack,
+                ($rid !== null && (int)$rid > 0) ? (int)$rid : null,
+                ($pos !== null && (int)$pos > 0) ? (int)$pos : null,
+                $uh,
+                $face,
+                $_POST
+            );
+            if ($stackErr !== '') {
+                header('Location: ' . ba_href('/device?id='.$id.'&err='.rawurlencode($stackErr)));
+                exit;
+            }
             $db->prepare("UPDATE devices SET ip=?, hostname=?, site=?, building=?, idf_closet=?, rack=?, circuit=?, load_notes=?, install_date=?, last_battery_replacement=?, warranty_replace_by=?, sensor_expected=?, enabled=?, group_id=?, snmp_profile_id=?, web_credential_id=?, kind=?, rack_id=?, position_u=?, u_height=?, face=?, template_id=?, on_floor=? WHERE id=?")
                 ->execute([
                     $newIp, trim($_POST['hostname']??''), trim($_POST['site']??''), trim($_POST['building']??''),
@@ -2141,8 +2167,8 @@ function page_device(PDO $db, array $user): void {
                     $_POST['warranty_replace_by']?:null, isset($_POST['sensor_expected'])?1:0, isset($_POST['enabled'])?1:0,
                     $gid, $sid, $wid, $kind, $rid, $pos, $uh, $face, $tid, $onFloorSave, $id,
                 ]);
-            $switchRole = ($kind === 'switch' && (string)($_POST['switch_role'] ?? '') === 'core') ? 'core' : null;
-            $db->prepare('UPDATE devices SET switch_role=? WHERE id=?')->execute([$switchRole, $id]);
+            $db->prepare('UPDATE devices SET switch_role=?, switch_vrrp=?, switch_stack=? WHERE id=?')->execute([$switchRole, $switchVrrp, $switchStack, $id]);
+            ba_store_stack_members($db, (int)$id, $kind, $switchStack, $_POST);
             $mpRaw = trim((string)($_POST['model_profile_id'] ?? ''));
             $mpid = $mpRaw === '' ? null : (int)$mpRaw;
             if ($mpid !== null && $mpid < 1) {
@@ -2334,6 +2360,29 @@ function page_device(PDO $db, array $user): void {
         <div id="switch-role-field"<?= strtolower(trim((string)($r['kind'] ?? ''))) === 'switch' ? '' : ' hidden' ?>>
           <label><input type="checkbox" name="switch_role" value="core"<?= strtolower(trim((string)ba_col($r, 'switch_role', ''))) === 'core' ? ' checked' : '' ?>> Core switch</label>
           <p class="muted">Core switches sit on the top row of the topology map. Leave this off for an edge switch. <a href="<?= h(ba_href('/topology')) ?>">Open the topology map</a>.</p>
+          <label><input type="checkbox" name="switch_vrrp" value="1"<?= (int)ba_col($r, 'switch_vrrp', 0) === 1 ? ' checked' : '' ?>> VRRP pair</label>
+          <p class="muted">Check this on both switches in the pair. They sit next to each other on the topology map. Mark both as core switches to keep the pair on the top row.</p>
+          <label><input type="checkbox" name="switch_stack" value="1"<?= (int)ba_col($r, 'switch_stack', 0) === 1 ? ' checked' : '' ?>> Switch stack</label>
+          <p class="muted">This switch stays one inventory row. SNMP and management stay on this switch. GigabitEthernet1/0/20 is member 1, and GigabitEthernet2/0/20 is member 2. Each member keeps its own height and its own U. A patch panel can sit between members. When more than one member is placed, the rack picture draws a line through those U positions. Leave this off for a chassis or a switch that is not stacked.</p>
+          <div id="switch-stack-fields">
+            <label>Member number for this switch</label>
+            <input type="number" name="switch_member" min="1" max="8" value="<?= (int)ba_col($r, 'switch_member', 0) > 0 ? (int)ba_col($r, 'switch_member', 0) : 1 ?>">
+            <p class="muted">Bottom U and Height on this form are this member. Add each other member below. A blank Bottom U skips that row. These rows are removed when Switch stack is off.</p>
+            <?php
+              $savedMembers = ba_stack_members_for_device($db, (int)$id);
+              for ($stackRow = 0; $stackRow < 7; $stackRow++):
+                $mem = $savedMembers[$stackRow] ?? null;
+                $memNo = is_array($mem) ? (string)(int)$mem['member_no'] : '';
+                $memU = is_array($mem) ? (string)(int)$mem['position_u'] : '';
+                $memH = is_array($mem) ? (string)max(1, (int)$mem['u_height']) : '';
+            ?>
+            <div class="filters">
+              <label>Member <input type="number" name="stack_no[]" min="1" max="8" value="<?= h($memNo) ?>"></label>
+              <label>Bottom U <input type="number" name="stack_u[]" min="1" value="<?= h($memU) ?>"></label>
+              <label>Height (U) <input type="number" name="stack_h[]" min="1" max="60" value="<?= h($memH) ?>"></label>
+            </div>
+            <?php endfor; ?>
+          </div>
         </div>
         <?php
           $placementNow = 'none';
@@ -2372,6 +2421,8 @@ function page_device(PDO $db, array $user): void {
           var note = document.getElementById("placement-floor-note");
           var kind = document.getElementById("device-kind");
           var role = document.getElementById("switch-role-field");
+          var stackBox = document.querySelector("#switch-role-field input[name=switch_stack]");
+          var stackFields = document.getElementById("switch-stack-fields");
           if (!sel || !rack || !note) return;
           function paint() {
             var ups = !kind || kind.value === "ups";
@@ -2381,9 +2432,11 @@ function page_device(PDO $db, array $user): void {
             rack.hidden = sel.value !== "rack";
             note.hidden = sel.value !== "floor";
             if (role) role.hidden = !kind || kind.value !== "switch";
+            if (stackFields) stackFields.hidden = !stackBox || !stackBox.checked || (role && role.hidden);
           }
           sel.addEventListener("change", paint);
           if (kind) kind.addEventListener("change", paint);
+          if (stackBox) stackBox.addEventListener("change", paint);
           paint();
         })();
         </script>

@@ -173,6 +173,9 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
     foreach ($groups as $g) {
         $byId[(int)$g['id']] = $g;
     }
+    if (function_exists('ba_attach_stack_members')) {
+        $devices = ba_attach_stack_members($db, $devices);
+    }
     $byGroup = [];
     foreach ($devices as $device) {
         $rackId = (int)($device['rack_id'] ?? 0);

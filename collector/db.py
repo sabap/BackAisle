@@ -671,6 +671,14 @@ def ensure_cdp_schema(con) -> None:
     if is_sqlsrv():
         statements = (
             "IF COL_LENGTH('devices','switch_role') IS NULL ALTER TABLE devices ADD switch_role NVARCHAR(16) NULL",
+            "IF COL_LENGTH('devices','switch_vrrp') IS NULL ALTER TABLE devices ADD switch_vrrp INT NULL",
+            "IF COL_LENGTH('devices','switch_stack') IS NULL ALTER TABLE devices ADD switch_stack INT NULL",
+            "IF COL_LENGTH('devices','switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL",
+            "IF OBJECT_ID('dbo.switch_stack_members','U') IS NULL CREATE TABLE switch_stack_members ("
+            "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, member_no INT NOT NULL, "
+            "position_u INT NOT NULL, u_height INT NOT NULL)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_stack_members_device' AND object_id=OBJECT_ID(N'switch_stack_members')) "
+            "CREATE INDEX ix_switch_stack_members_device ON switch_stack_members(device_id)",
             "IF OBJECT_ID('dbo.switch_links','U') IS NULL CREATE TABLE switch_links ("
             "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, local_ifindex INT NULL, "
             "local_port NVARCHAR(128) NULL, neighbor_device_id INT NULL, neighbor_name NVARCHAR(255) NULL, "
@@ -691,6 +699,19 @@ def ensure_cdp_schema(con) -> None:
                 pass
         return
     _add_col(con, "devices", "switch_role", "TEXT")
+    _add_col(con, "devices", "switch_vrrp", "INTEGER")
+    _add_col(con, "devices", "switch_stack", "INTEGER")
+    _add_col(con, "devices", "switch_member", "INTEGER")
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_stack_members (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            member_no INTEGER NOT NULL,
+            position_u INTEGER NOT NULL,
+            u_height INTEGER NOT NULL
+        )"""
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS ix_switch_stack_members_device ON switch_stack_members(device_id)")
     con.execute(
         """CREATE TABLE IF NOT EXISTS switch_links (
             id INTEGER PRIMARY KEY,
