@@ -513,48 +513,50 @@ function ba_topology_segment(float $x1, float $y1, float $r1, float $x2, float $
  * @param array<int,array<string,mixed>> $edges
  * @return list<array<string,mixed>>
  */
-function ba_topology_place_ring(array $edges, float $cx, float $cy, float $minR): array {
+function ba_topology_place_ring(array $edges, float $cx, float $cy, float $minR, float $maxR): array {
     $count = count($edges);
     if ($count === 0) {
         return [];
     }
-    $maxR = 420.0;
-    $pitch = 22.0;
-    $gap = 34.0;
-    for ($try = 0; $try < 14; $try++) {
-        $radius = $minR;
-        $left = $count;
-        while ($left > 0) {
-            $cap = max(8, (int)floor((2 * M_PI * $radius) / $pitch));
-            $left -= min($left, $cap);
-            if ($left > 0) {
-                $radius += $gap;
-            }
-        }
-        if ($radius <= $maxR) {
+    if ($maxR < $minR) {
+        $maxR = $minR;
+    }
+    $minPitch = 24.0;
+    $gap = 40.0;
+    $dotR = 10.0;
+    $rings = [];
+    $left = $count;
+    $radius = $maxR;
+    $guard = 0;
+    while ($left > 0 && $guard < 16) {
+        $guard++;
+        $here = max($minR, $radius);
+        $cap = max(8, (int)floor((2 * M_PI * $here) / $minPitch));
+        $take = min($left, $cap);
+        $rings[] = ['radius' => $here, 'take' => $take];
+        $left -= $take;
+        if ($left > 0 && ($radius - $gap) < $minR && $here <= $minR + 0.1) {
+            $rings[count($rings) - 1]['take'] += $left;
+            $left = 0;
             break;
         }
-        $pitch = max(12.0, $pitch - 1.0);
-        $gap = max(16.0, $gap - 1.5);
+        $radius -= $gap;
     }
-    $dotR = min(8.0, $pitch * 0.32);
     $out = [];
     $index = 0;
-    $radius = $minR;
-    while ($index < $count) {
-        $cap = max(8, (int)floor((2 * M_PI * $radius) / $pitch));
-        $take = min($cap, $count - $index);
+    foreach ($rings as $ring) {
+        $take = (int)$ring['take'];
+        $rad = (float)$ring['radius'];
         for ($i = 0; $i < $take; $i++) {
             $angle = (-M_PI / 2) + (($i + 0.5) * (2 * M_PI / $take));
             $node = $edges[$index];
-            $node['x'] = $cx + cos($angle) * $radius;
-            $node['y'] = $cy + sin($angle) * $radius;
-            $node['r'] = !empty($node['stub']) ? max(4.0, $dotR * 0.75) : $dotR;
+            $node['x'] = $cx + cos($angle) * $rad;
+            $node['y'] = $cy + sin($angle) * $rad;
+            $node['r'] = !empty($node['stub']) ? max(5.0, $dotR * 0.75) : $dotR;
             $node['dot'] = true;
             $out[] = $node;
             $index++;
         }
-        $radius += $gap;
     }
     return $out;
 }
@@ -601,12 +603,19 @@ function ba_topology_place(array $nodes): array {
         $cores[$i]['r'] = $coreR;
         $cores[$i]['dot'] = false;
     }
-    $placedEdges = ba_topology_place_ring($edges, $cx, $cy, $clear);
+    $outer = 452.0;
+    $placedEdges = ba_topology_place_ring($edges, $cx, $cy, $clear, $outer);
+    $radiusMin = 100;
+    if ($placedEdges !== []) {
+        $radiusMin = (int)max(48, min(92, (int)ceil(($clear + 12.0) / $outer * 100)));
+    }
     return [
         'nodes' => array_merge($cores, $placedEdges),
         'width' => 1000,
         'height' => 1000,
         'show_center_note' => $nCores === 0,
+        'edge_count' => count($placedEdges),
+        'radius_min' => $radiusMin,
     ];
 }
 
@@ -616,7 +625,7 @@ function ba_topology_svg(array $layout, array $pairs): string {
     foreach ($layout['nodes'] as $node) {
         $byKey[$node['key']] = $node;
     }
-    $html = '<svg class="topo-map" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Switch topology">';
+    $html = '<svg class="topo-map" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Switch topology" data-cx="500" data-cy="500">';
     $lineIndex = 0;
     foreach ($pairs as $pair) {
         $a = $byKey[$pair['a']] ?? null;
@@ -638,8 +647,9 @@ function ba_topology_svg(array $layout, array $pairs): string {
         $dur = [2.8, 3.6, 4.4][$lineIndex % 3];
         $delay = number_format(-(($lineIndex * 13) % 36) / 10, 1, '.', '');
         $d = 'M' . ba_topology_px($x1) . ' ' . ba_topology_px($y1) . ' L ' . ba_topology_px($x2) . ' ' . ba_topology_px($y2);
-        $html .= '<path class="' . $lineClass . '" d="' . $d . '"></path>';
-        $html .= '<path class="' . $flowClass . '" d="' . $d . '" style="animation-duration:' . $dur . 's;animation-delay:' . $delay . 's"></path>';
+        $ends = ' data-a="' . h((string)$pair['a']) . '" data-b="' . h((string)$pair['b']) . '"';
+        $html .= '<path class="' . $lineClass . '"' . $ends . ' d="' . $d . '"></path>';
+        $html .= '<path class="' . $flowClass . '"' . $ends . ' d="' . $d . '" style="animation-duration:' . $dur . 's;animation-delay:' . $delay . 's"></path>';
         $lineIndex++;
     }
     $dotIndex = 0;
@@ -656,10 +666,13 @@ function ba_topology_svg(array $layout, array $pairs): string {
             !empty($node['stack']),
             !empty($node['stub'])
         );
-        $html .= '<g class="topo-edge">';
+        $x = ba_topology_px((float)$node['x']);
+        $y = ba_topology_px((float)$node['y']);
+        $r = ba_topology_px((float)$node['r']);
+        $html .= '<g class="topo-edge" data-k="' . h((string)$node['key']) . '" data-x="' . $x . '" data-y="' . $y . '" data-r="' . $r . '" transform="translate(' . $x . ' ' . $y . ')">';
         $html .= '<title>' . h((string)$node['label'] . ' · ' . $role) . '</title>';
-        $html .= '<circle class="topo-hit" cx="' . ba_topology_px((float)$node['x']) . '" cy="' . ba_topology_px((float)$node['y']) . '" r="14"></circle>';
-        $html .= '<circle class="' . $cls . '" cx="' . ba_topology_px((float)$node['x']) . '" cy="' . ba_topology_px((float)$node['y']) . '" r="' . ba_topology_px((float)$node['r']) . '" style="animation-delay:' . $delay . 's"></circle>';
+        $html .= '<circle class="topo-hit" cx="0" cy="0" r="16"></circle>';
+        $html .= '<circle class="' . $cls . '" cx="0" cy="0" r="' . $r . '" style="animation-delay:' . $delay . 's"></circle>';
         $html .= '</g>';
         $html .= ba_topology_node_link_end($node);
         $dotIndex++;
@@ -677,26 +690,95 @@ function ba_topology_svg(array $layout, array $pairs): string {
             !empty($node['stack']),
             !empty($node['stub'])
         );
+        $px = ba_topology_px($x);
+        $py = ba_topology_px($y);
         $html .= ba_topology_node_link($node);
-        $html .= '<g class="topo-hub">';
+        $html .= '<g class="topo-hub" data-k="' . h((string)$node['key']) . '" data-x="' . $px . '" data-y="' . $py . '" data-r="' . ba_topology_px($r) . '" transform="translate(' . $px . ' ' . $py . ')">';
         $html .= '<title>' . h((string)$node['label'] . ' · ' . $role) . '</title>';
-        $html .= '<circle class="topo-core-halo" cx="' . ba_topology_px($x) . '" cy="' . ba_topology_px($y) . '" r="' . ba_topology_px($r + 14) . '"></circle>';
-        $html .= '<circle class="topo-core-node" cx="' . ba_topology_px($x) . '" cy="' . ba_topology_px($y) . '" r="' . ba_topology_px($r) . '"></circle>';
-        $html .= '<text class="topo-label" x="' . ba_topology_px($x) . '" y="' . ba_topology_px($y + $r + 20) . '" text-anchor="middle">' . h(ba_topology_clip((string)$node['label'], 16)) . '</text>';
-        $html .= '<text class="topo-role" x="' . ba_topology_px($x) . '" y="' . ba_topology_px($y + $r + 36) . '" text-anchor="middle">' . h($role) . '</text>';
+        $html .= '<circle class="topo-core-halo" cx="0" cy="0" r="' . ba_topology_px($r + 14) . '"></circle>';
+        $html .= '<circle class="topo-core-node" cx="0" cy="0" r="' . ba_topology_px($r) . '"></circle>';
+        $html .= '<text class="topo-label" x="0" y="' . ba_topology_px($r + 20) . '" text-anchor="middle">' . h(ba_topology_clip((string)$node['label'], 16)) . '</text>';
+        $html .= '<text class="topo-role" x="0" y="' . ba_topology_px($r + 36) . '" text-anchor="middle">' . h($role) . '</text>';
         $html .= '</g>';
         $html .= ba_topology_node_link_end($node);
     }
     if (!empty($layout['show_center_note'])) {
         $html .= '<text class="topo-role" x="500" y="506" text-anchor="middle">No core switch is marked</text>';
     }
-    $html .= '<g class="topo-legend">';
-    $html .= '<circle class="topo-core-node" cx="78" cy="34" r="7"></circle><text class="topo-role" x="92" y="38">Core</text>';
-    $html .= '<circle class="topo-dot" cx="168" cy="34" r="5"></circle><text class="topo-role" x="180" y="38">Edge</text>';
-    $html .= '<circle class="topo-dot is-stub" cx="258" cy="34" r="5"></circle><text class="topo-role" x="270" y="38">Not in inventory</text>';
-    $html .= '</g>';
     $html .= '</svg>';
     return $html;
+}
+
+function ba_topology_radius_script(): void {
+    echo <<<'HTML'
+<script>
+(function () {
+  var svg = document.querySelector(".topo-map");
+  var slider = document.getElementById("topo-radius");
+  if (!svg || !slider) return;
+  var cx = parseFloat(svg.getAttribute("data-cx")) || 500;
+  var cy = parseFloat(svg.getAttribute("data-cy")) || 500;
+  var store = "ba-topo-radius";
+  function num(v) {
+    var t = (Math.round(v * 10) / 10).toFixed(1);
+    return t.slice(-2) === ".0" ? t.slice(0, -2) : t;
+  }
+  function segment(x1, y1, r1, x2, y2, r2) {
+    var dx = x2 - x1;
+    var dy = y2 - y1;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1) return [x1, y1, x2, y2];
+    return [x1 + dx / len * r1, y1 + dy / len * r1, x2 - dx / len * r2, y2 - dy / len * r2];
+  }
+  function apply(pct) {
+    var scale = pct / 100;
+    var pos = {};
+    var edges = svg.querySelectorAll(".topo-edge");
+    for (var i = 0; i < edges.length; i++) {
+      var g = edges[i];
+      var x = cx + (parseFloat(g.getAttribute("data-x")) - cx) * scale;
+      var y = cy + (parseFloat(g.getAttribute("data-y")) - cy) * scale;
+      pos[g.getAttribute("data-k")] = {x: x, y: y, r: parseFloat(g.getAttribute("data-r"))};
+      g.setAttribute("transform", "translate(" + num(x) + " " + num(y) + ")");
+    }
+    var hubs = svg.querySelectorAll(".topo-hub");
+    for (var h = 0; h < hubs.length; h++) {
+      var hub = hubs[h];
+      pos[hub.getAttribute("data-k")] = {
+        x: parseFloat(hub.getAttribute("data-x")),
+        y: parseFloat(hub.getAttribute("data-y")),
+        r: parseFloat(hub.getAttribute("data-r"))
+      };
+    }
+    var paths = svg.querySelectorAll(".topo-line, .topo-flow");
+    for (var p = 0; p < paths.length; p++) {
+      var path = paths[p];
+      var a = pos[path.getAttribute("data-a")];
+      var b = pos[path.getAttribute("data-b")];
+      if (!a || !b) continue;
+      var s = segment(a.x, a.y, a.r, b.x, b.y, b.r);
+      path.setAttribute("d", "M" + num(s[0]) + " " + num(s[1]) + " L " + num(s[2]) + " " + num(s[3]));
+    }
+    slider.setAttribute("aria-valuenow", String(pct));
+  }
+  var min = parseInt(slider.min, 10);
+  var max = parseInt(slider.max, 10);
+  var stored = null;
+  try { stored = window.localStorage.getItem(store); } catch (err) { stored = null; }
+  var start = stored === null ? parseInt(slider.value, 10) : parseInt(stored, 10);
+  if (isNaN(start)) start = 100;
+  if (start < min) start = min;
+  if (start > max) start = max;
+  slider.value = String(start);
+  apply(start);
+  slider.addEventListener("input", function () {
+    var pct = parseInt(slider.value, 10);
+    apply(pct);
+    try { window.localStorage.setItem(store, String(pct)); } catch (err) {}
+  });
+})();
+</script>
+HTML;
 }
 
 /** @param array<string,mixed> $node */
@@ -826,15 +908,31 @@ function page_topology(PDO $db, array $user): void {
         echo '<div class="flash err">' . h($err) . '</div>';
     }
     echo '<h1>Topology</h1>';
-    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A switch stack stays one switch. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
+    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A switch stack stays one switch. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
     if ($switches === []) {
         echo '<p>No switches are marked for this map.</p>';
         ba_layout_end();
         return;
     }
+    $minPct = (int)($layout['radius_min'] ?? 48);
+    echo '<div class="topo-tools">';
+    echo '<div class="topo-key">';
+    echo '<span><i class="topo-swatch core"></i>Core</span>';
+    echo '<span><i class="topo-swatch edge"></i>Edge</span>';
+    echo '<span><i class="topo-swatch stub"></i>Not in inventory</span>';
+    echo '</div>';
+    if ((int)($layout['edge_count'] ?? 0) > 0) {
+        echo '<label class="topo-radius-label" for="topo-radius">Radius';
+        echo '<input id="topo-radius" type="range" min="' . $minPct . '" max="100" value="100">';
+        echo '</label>';
+    }
+    echo '</div>';
     echo '<div class="topo-scroll">';
     echo ba_topology_svg($layout, $built['pairs']);
     echo '</div>';
+    if ((int)($layout['edge_count'] ?? 0) > 0) {
+        ba_topology_radius_script();
+    }
     if ($built['pairs'] === [] && !$anyRead) {
         echo '<p>No switch neighbors have been read.</p>';
     }

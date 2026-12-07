@@ -1,9 +1,37 @@
 .topo-scroll { overflow: hidden; max-width: 100%; margin: 0 0 1rem; }
+.topo-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem 1.2rem;
+  margin: 0 0 .5rem;
+}
+.topo-key { display: flex; flex-wrap: wrap; gap: .85rem; color: var(--muted); font-size: .82rem; }
+.topo-swatch {
+  display: inline-block;
+  width: .7rem;
+  height: .7rem;
+  margin-right: .35rem;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+.topo-swatch.core { background: #102033; border: 2px solid #7ec8ff; box-sizing: border-box; }
+.topo-swatch.edge { background: #3ddc97; }
+.topo-swatch.stub { background: #121821; border: 1px dashed #8b9aab; box-sizing: border-box; }
+.topo-radius-label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  color: var(--muted);
+  font-size: .82rem;
+}
+.topo-radius-label input[type=range] { width: min(220px, 42vw); accent-color: #7ec8ff; }
 .topo-map {
   display: block;
   width: 100%;
-  height: min(72vh, 860px);
-  min-height: 460px;
+  height: min(78vh, 1100px);
+  min-height: 560px;
   background: radial-gradient(circle at 50% 50%, #152033 0%, #0b1118 68%);
   border: 1px solid var(--line);
   border-radius: 10px;

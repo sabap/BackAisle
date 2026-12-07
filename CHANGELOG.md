@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.138] - 2026-12-07
+
+- Edge switches sit on a wide ring that uses the height of the topology map. The Radius control above the map sets how far those dots sit from the middle. The cores stay in the middle. The last Radius choice stays in this browser.
+- The map still fits the page. It does not add a horizontal scroll bar.
+- The map stays on Topology. The public status page is unchanged.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.137] - 2026-12-07
 
 - Core switches sit in the middle of the topology map. Every other switch is a dot. A VRRP pair sits together in the middle. Mark both as core switches to keep the pair in the middle. A neighbor that is not in inventory is a hollow dot. Hover a dot for the name.
