@@ -53,6 +53,7 @@ def _due(con, now_text: str) -> list[dict]:
            LEFT JOIN switch_walk w ON w.device_id = d.id
            WHERE d.enabled=1
              AND LOWER(COALESCE(d.kind,'ups'))='switch'
+             AND LOWER(COALESCE(d.stack_role,''))<>'member'
              AND (d.decommissioned_at IS NULL OR d.decommissioned_at='')"""
     ).fetchall()
     due = []

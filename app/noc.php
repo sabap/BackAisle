@@ -97,6 +97,9 @@ function ba_noc_deny(bool $json): void
 /** @return array{idfs:list<array<string,mixed>>,power:list<array<string,mixed>>,temp:list<array<string,mixed>>,humid:list<array<string,mixed>>} */
 function ba_noc_scene(PDO $db, bool $withHtml): array
 {
+    if (function_exists('ba_ensure_topology_schema')) {
+        ba_ensure_topology_schema($db);
+    }
     $settings = ba_noc_settings($db);
     $series = ba_dashboard_series($db, false);
     $racks = [];
@@ -172,9 +175,6 @@ function ba_noc_scene(PDO $db, bool $withHtml): array
     $byId = [];
     foreach ($groups as $g) {
         $byId[(int)$g['id']] = $g;
-    }
-    if (function_exists('ba_attach_stack_members')) {
-        $devices = ba_attach_stack_members($db, $devices);
     }
     $byGroup = [];
     foreach ($devices as $device) {

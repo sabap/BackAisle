@@ -674,6 +674,8 @@ def ensure_cdp_schema(con) -> None:
             "IF COL_LENGTH('devices','switch_vrrp') IS NULL ALTER TABLE devices ADD switch_vrrp INT NULL",
             "IF COL_LENGTH('devices','switch_stack') IS NULL ALTER TABLE devices ADD switch_stack INT NULL",
             "IF COL_LENGTH('devices','switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL",
+            "IF COL_LENGTH('devices','stack_role') IS NULL ALTER TABLE devices ADD stack_role NVARCHAR(16) NULL",
+            "IF COL_LENGTH('devices','stack_master_id') IS NULL ALTER TABLE devices ADD stack_master_id INT NULL",
             "IF OBJECT_ID('dbo.switch_stack_members','U') IS NULL CREATE TABLE switch_stack_members ("
             "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, member_no INT NOT NULL, "
             "position_u INT NOT NULL, u_height INT NOT NULL)",
@@ -702,6 +704,8 @@ def ensure_cdp_schema(con) -> None:
     _add_col(con, "devices", "switch_vrrp", "INTEGER")
     _add_col(con, "devices", "switch_stack", "INTEGER")
     _add_col(con, "devices", "switch_member", "INTEGER")
+    _add_col(con, "devices", "stack_role", "TEXT")
+    _add_col(con, "devices", "stack_master_id", "INTEGER")
     con.execute(
         """CREATE TABLE IF NOT EXISTS switch_stack_members (
             id INTEGER PRIMARY KEY,

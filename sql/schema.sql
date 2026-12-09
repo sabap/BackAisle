@@ -611,6 +611,10 @@ IF COL_LENGTH('devices', 'switch_stack') IS NULL ALTER TABLE devices ADD switch_
 GO
 IF COL_LENGTH('devices', 'switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL;
 GO
+IF COL_LENGTH('devices', 'stack_role') IS NULL ALTER TABLE devices ADD stack_role NVARCHAR(16) NULL;
+GO
+IF COL_LENGTH('devices', 'stack_master_id') IS NULL ALTER TABLE devices ADD stack_master_id INT NULL;
+GO
 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_stack_members')
 CREATE TABLE switch_stack_members (
   id INT IDENTITY(1,1) PRIMARY KEY,

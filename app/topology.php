@@ -12,6 +12,8 @@ function ba_ensure_topology_schema(PDO $db): void {
         ba_ensure_column($db, 'devices', 'switch_vrrp', 'INT NULL');
         ba_ensure_column($db, 'devices', 'switch_stack', 'INT NULL');
         ba_ensure_column($db, 'devices', 'switch_member', 'INT NULL');
+        ba_ensure_column($db, 'devices', 'stack_role', 'NVARCHAR(16) NULL');
+        ba_ensure_column($db, 'devices', 'stack_master_id', 'INT NULL');
         $db->exec(
             "IF OBJECT_ID('dbo.switch_stack_members','U') IS NULL CREATE TABLE switch_stack_members ("
             . "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, member_no INT NOT NULL, "
@@ -39,12 +41,15 @@ function ba_ensure_topology_schema(PDO $db): void {
             . "last_attempt NVARCHAR(32) NULL, last_success NVARCHAR(32) NULL, error_class NVARCHAR(32) NULL, "
             . "neighbor_count INT NULL, switch_count INT NULL)"
         );
+        ba_stack_clear_legacy_rows($db);
         return;
     }
     ba_ensure_column($db, 'devices', 'switch_role', 'TEXT');
     ba_ensure_column($db, 'devices', 'switch_vrrp', 'INTEGER');
     ba_ensure_column($db, 'devices', 'switch_stack', 'INTEGER');
     ba_ensure_column($db, 'devices', 'switch_member', 'INTEGER');
+    ba_ensure_column($db, 'devices', 'stack_role', 'TEXT');
+    ba_ensure_column($db, 'devices', 'stack_master_id', 'INTEGER');
     $db->exec(
         "CREATE TABLE IF NOT EXISTS switch_stack_members (
             id INTEGER PRIMARY KEY,
@@ -83,208 +88,181 @@ function ba_ensure_topology_schema(PDO $db): void {
             switch_count INTEGER
         )"
     );
+    ba_stack_clear_legacy_rows($db);
 }
 
-/** @param list<int> $ids @return array<int,list<array<string,mixed>>> */
-function ba_stack_members_map(PDO $db, array $ids): array {
-    ba_ensure_topology_schema($db);
-    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $id): bool => $id > 0)));
-    if ($ids === []) {
-        return [];
+/** The old stack rows were extra U positions on one device. Each switch is now its own device. */
+function ba_stack_clear_legacy_rows(PDO $db): void {
+    try {
+        $db->exec('DELETE FROM switch_stack_members');
+    } catch (Throwable $e) {
     }
-    $marks = implode(',', array_fill(0, count($ids), '?'));
-    $st = $db->prepare(
-        "SELECT id, device_id, member_no, position_u, u_height FROM switch_stack_members WHERE device_id IN ($marks) ORDER BY member_no, id"
-    );
-    $st->execute($ids);
-    $map = [];
-    foreach ($st->fetchAll() ?: [] as $row) {
-        if (!is_array($row)) {
-            continue;
-        }
-        $row = array_change_key_case($row, CASE_LOWER);
-        $map[(int)$row['device_id']][] = $row;
+}
+
+function ba_stack_has_dependents(PDO $db, int $deviceId): bool {
+    if ($deviceId < 1) {
+        return false;
     }
+    $st = $db->prepare("SELECT id FROM devices WHERE stack_master_id=? AND id<>? AND LOWER(COALESCE(stack_role,''))='member'");
+    $st->execute([$deviceId, $deviceId]);
+    $hit = $st->fetchColumn();
     $st->closeCursor();
-    return $map;
+    return $hit !== false && $hit !== null;
 }
 
-/** @param list<array<string,mixed>> $devices @return list<array<string,mixed>> */
-function ba_attach_stack_members(PDO $db, array $devices): array {
-    $ids = [];
-    foreach ($devices as $device) {
-        $ids[] = (int)($device['id'] ?? 0);
+function ba_stack_master_row(PDO $db, int $masterId): ?array {
+    if ($masterId < 1) {
+        return null;
     }
-    $map = ba_stack_members_map($db, $ids);
-    foreach ($devices as $index => $device) {
-        $devices[$index]['stack_members'] = $map[(int)($device['id'] ?? 0)] ?? [];
-    }
-    return $devices;
+    $st = $db->prepare('SELECT id, hostname, ip, kind, switch_stack, stack_role, department_id FROM devices WHERE id=?');
+    $st->execute([$masterId]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    $st->closeCursor();
+    return $row ?: null;
 }
 
-/** @return list<array<string,mixed>> */
-function ba_stack_members_for_device(PDO $db, int $deviceId): array {
-    $map = ba_stack_members_map($db, [$deviceId]);
-    return $map[$deviceId] ?? [];
+function ba_stack_is_master_row(?array $row): bool {
+    if (!$row) {
+        return false;
+    }
+    return strtolower(trim((string)ba_col($row, 'kind', ''))) === 'switch'
+        && (int)ba_col($row, 'switch_stack', 0) === 1
+        && strtolower(trim((string)ba_col($row, 'stack_role', ''))) === 'master';
+}
+
+function ba_stack_master_in_scope(PDO $db, array $user, int $masterId): bool {
+    if ($masterId < 1 || !function_exists('ba_alert_scope_sql')) {
+        return false;
+    }
+    [$scopeSql, $scopeParams] = ba_alert_scope_sql($user);
+    $st = $db->prepare('SELECT d.id FROM devices d WHERE d.id=?' . $scopeSql);
+    $st->execute(array_merge([$masterId], $scopeParams));
+    $hit = $st->fetchColumn();
+    $st->closeCursor();
+    return $hit !== false && $hit !== null;
 }
 
 /**
- * Extra rack positions for a stack. The switch itself stays at its own Bottom U.
- * Returns an error sentence, or an empty string when the rows can be saved.
+ * Master and member are separate inventory switches. Returns an error sentence, or empty when the save can continue.
  *
  * @param array<string,mixed> $post
  */
-function ba_stack_member_error(PDO $db, int $deviceId, string $kind, ?int $stackFlag, ?int $rackId, ?int $pos, int $uh, string $face, array $post): string {
-    if ($kind !== 'switch' || $stackFlag !== 1) {
+function ba_stack_role_error(PDO $db, array $user, int $deviceId, string $kind, ?int $stackFlag, int $currentMasterId, array $post): string {
+    ba_ensure_topology_schema($db);
+    $role = strtolower(trim((string)($post['stack_role'] ?? '')));
+    $stacked = $kind === 'switch' && $stackFlag === 1;
+    if ($stacked && $role !== 'master' && $role !== 'member') {
+        return 'Choose Master or Member.';
+    }
+    $becomingMaster = $stacked && $role === 'master';
+    if (!$becomingMaster && ba_stack_has_dependents($db, $deviceId)) {
+        return 'This switch is the master for other switches. Clear those members first.';
+    }
+    if (!$stacked || $role === 'master') {
         return '';
     }
-    $primaryNo = (int)($post['switch_member'] ?? 1);
-    if ($primaryNo < 1 || $primaryNo > 8) {
-        return 'The member number for this switch must be from 1 to 8.';
+    $masterId = (int)($post['stack_master_id'] ?? 0);
+    if ($masterId < 1) {
+        return 'Choose the master switch for this member.';
     }
-    $numbers = [$primaryNo];
-    $extras = [];
-    $postedU = $post['stack_u'] ?? [];
-    $postedH = $post['stack_h'] ?? [];
-    $postedNo = $post['stack_no'] ?? [];
-    if (!is_array($postedU) || !is_array($postedH) || !is_array($postedNo)) {
-        return 'The stack members could not be read.';
+    if ($masterId === $deviceId) {
+        return 'A stack member cannot be its own master.';
     }
-    $count = max(count($postedU), count($postedH), count($postedNo));
-    for ($i = 0; $i < $count; $i++) {
-        $uText = trim((string)($postedU[$i] ?? ''));
-        if ($uText === '') {
-            continue;
-        }
-        $memberU = (int)$uText;
-        $memberH = (int)($postedH[$i] ?? 1);
-        if ($memberH < 1) {
-            $memberH = 1;
-        }
-        $memberNo = (int)($postedNo[$i] ?? 0);
-        if ($memberNo < 1 || $memberNo > 8) {
-            return 'Each stack member number must be from 1 to 8.';
-        }
-        if (in_array($memberNo, $numbers, true)) {
-            return 'Use each stack member number once.';
-        }
-        $numbers[] = $memberNo;
-        $extras[] = ['member_no' => $memberNo, 'position_u' => $memberU, 'u_height' => min(60, $memberH)];
+    $memberNo = (int)($post['switch_member'] ?? 0);
+    if ($memberNo < 1 || $memberNo > 8) {
+        return 'The member number must be from 1 to 8.';
     }
-    if ($extras === []) {
-        return '';
+    $master = ba_stack_master_row($db, $masterId);
+    $allowed = ba_stack_is_master_row($master) && (ba_stack_master_in_scope($db, $user, $masterId) || $masterId === $currentMasterId);
+    if (!$allowed) {
+        return 'That switch is not a stack master.';
     }
-    if ($rackId === null || $rackId < 1 || $pos === null || $pos < 1) {
-        return 'Place this switch in a rack before adding the other stack members.';
-    }
-    $rackSt = $db->prepare('SELECT u_height FROM racks WHERE id=?');
-    $rackSt->execute([$rackId]);
-    $rackUnits = (int)$rackSt->fetchColumn();
-    $rackSt->closeCursor();
-    if ($rackUnits < 1) {
-        return 'Choose a network rack before adding the other stack members.';
-    }
-    $spans = [['position_u' => $pos, 'u_height' => $uh, 'member_no' => $primaryNo]];
-    foreach ($extras as $extra) {
-        $top = $extra['position_u'] + $extra['u_height'] - 1;
-        if ($extra['position_u'] < 1 || $top > $rackUnits) {
-            return 'Stack member ' . $extra['member_no'] . ' does not fit this rack.';
-        }
-        foreach ($spans as $span) {
-            if (ba_u_ranges_overlap($extra['position_u'], $extra['u_height'], (int)$span['position_u'], (int)$span['u_height'])) {
-                return 'Stack member ' . $extra['member_no'] . ' overlaps member ' . $span['member_no'] . '.';
-            }
-        }
-        $spans[] = $extra;
-    }
-    $occupants = function_exists('ba_rack_devices') ? ba_rack_devices($db, $rackId) : [];
-    $slotFace = $face;
-    foreach ($occupants as $other) {
-        if ((int)($other['id'] ?? 0) === $deviceId) {
-            continue;
-        }
-        if (!function_exists('ba_faces_overlap') || !ba_faces_overlap($slotFace, ba_device_slot_face($other))) {
-            continue;
-        }
-        $otherSpans = [];
-        if (($other['position_u'] ?? null) !== null && $other['position_u'] !== '') {
-            $otherSpans[] = [(int)$other['position_u'], max(1, (int)($other['u_height'] ?? 1))];
-        }
-        foreach ($other['stack_members'] ?? [] as $member) {
-            $otherSpans[] = [(int)$member['position_u'], max(1, (int)($member['u_height'] ?? 1))];
-        }
-        foreach ($extras as $extra) {
-            foreach ($otherSpans as $span) {
-                if (ba_u_ranges_overlap($extra['position_u'], $extra['u_height'], $span[0], $span[1])) {
-                    return 'Stack member ' . $extra['member_no'] . ' overlaps another unit in the rack.';
-                }
-            }
-        }
-    }
-    return '';
-}
-
-/** The device Bottom U must not land on another switch's stack member. */
-function ba_member_slot_error(PDO $db, int $deviceId, int $rackId, int $pos, int $uh, string $face): string {
-    if ($rackId < 1 || $pos < 1 || !function_exists('ba_rack_devices') || !function_exists('ba_faces_overlap')) {
-        return '';
-    }
-    $occupants = ba_rack_devices($db, $rackId);
-    foreach ($occupants as $other) {
-        if ((int)($other['id'] ?? 0) === $deviceId) {
-            continue;
-        }
-        if (!ba_faces_overlap($face, ba_device_slot_face($other))) {
-            continue;
-        }
-        foreach ($other['stack_members'] ?? [] as $member) {
-            if (!is_array($member)) {
-                continue;
-            }
-            $memberU = (int)($member['position_u'] ?? 0);
-            if ($memberU < 1) {
-                continue;
-            }
-            if (ba_u_ranges_overlap($pos, $uh, $memberU, max(1, (int)($member['u_height'] ?? 1)))) {
-                return 'That position overlaps stack member ' . (int)($member['member_no'] ?? 0) . '.';
-            }
-        }
+    $dup = $db->prepare("SELECT id FROM devices WHERE stack_master_id=? AND id<>? AND switch_member=? AND LOWER(COALESCE(stack_role,''))='member'");
+    $dup->execute([$masterId, $deviceId, $memberNo]);
+    $taken = $dup->fetchColumn();
+    $dup->closeCursor();
+    if ($taken !== false && $taken !== null) {
+        return 'Member ' . $memberNo . ' is already used on this stack.';
     }
     return '';
 }
 
 /** @param array<string,mixed> $post */
-function ba_store_stack_members(PDO $db, int $deviceId, string $kind, ?int $stackFlag, array $post): void {
+function ba_store_stack_role(PDO $db, int $deviceId, string $kind, ?int $stackFlag, array $post): void {
     ba_ensure_topology_schema($db);
-    $db->prepare('DELETE FROM switch_stack_members WHERE device_id=?')->execute([$deviceId]);
     if ($kind !== 'switch' || $stackFlag !== 1) {
-        $db->prepare('UPDATE devices SET switch_member=? WHERE id=?')->execute([null, $deviceId]);
+        $db->prepare('UPDATE devices SET switch_stack=?, stack_role=?, stack_master_id=?, switch_member=? WHERE id=?')
+            ->execute([null, null, null, null, $deviceId]);
         return;
     }
-    $primaryNo = (int)($post['switch_member'] ?? 1);
-    if ($primaryNo < 1 || $primaryNo > 8) {
-        $primaryNo = 1;
-    }
-    $db->prepare('UPDATE devices SET switch_member=? WHERE id=?')->execute([$primaryNo, $deviceId]);
-    $postedU = $post['stack_u'] ?? [];
-    $postedH = $post['stack_h'] ?? [];
-    $postedNo = $post['stack_no'] ?? [];
-    if (!is_array($postedU) || !is_array($postedH) || !is_array($postedNo)) {
+    $role = strtolower(trim((string)($post['stack_role'] ?? '')));
+    if ($role === 'master') {
+        $db->prepare('UPDATE devices SET switch_stack=?, stack_role=?, stack_master_id=?, switch_member=? WHERE id=?')
+            ->execute([1, 'master', null, null, $deviceId]);
         return;
     }
-    $count = max(count($postedU), count($postedH), count($postedNo));
-    $ins = $db->prepare('INSERT INTO switch_stack_members (device_id, member_no, position_u, u_height) VALUES (?,?,?,?)');
-    for ($i = 0; $i < $count; $i++) {
-        $uText = trim((string)($postedU[$i] ?? ''));
-        if ($uText === '') {
+    $masterId = (int)($post['stack_master_id'] ?? 0);
+    $memberNo = (int)($post['switch_member'] ?? 0);
+    $db->prepare('UPDATE devices SET switch_stack=?, stack_role=?, stack_master_id=?, switch_member=? WHERE id=?')
+        ->execute([1, 'member', $masterId > 0 ? $masterId : null, $memberNo > 0 ? $memberNo : null, $deviceId]);
+}
+
+/**
+ * In-scope stack masters, plus the current master when it is outside that list.
+ *
+ * @return list<array{id:int,label:string}>
+ */
+function ba_stack_master_choices(PDO $db, array $user, int $deviceId, int $currentMasterId): array {
+    ba_ensure_topology_schema($db);
+    [$scopeSql, $scopeParams] = function_exists('ba_alert_scope_sql') ? ba_alert_scope_sql($user) : ['', []];
+    $sql = "SELECT d.id, d.hostname, d.ip FROM devices d
+            WHERE LOWER(COALESCE(d.kind,'ups'))='switch'
+              AND COALESCE(d.switch_stack,0)=1
+              AND LOWER(COALESCE(d.stack_role,''))='master'
+              AND d.id<>?"
+        . $scopeSql
+        . ' ORDER BY d.hostname, d.id';
+    $st = $db->prepare($sql);
+    $st->execute(array_merge([$deviceId], $scopeParams));
+    $rows = [];
+    $seen = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $row) {
+        $id = (int)ba_col($row, 'id', 0);
+        if ($id < 1 || isset($seen[$id])) {
             continue;
         }
-        $memberH = (int)($postedH[$i] ?? 1);
-        if ($memberH < 1) {
-            $memberH = 1;
+        $seen[$id] = true;
+        $name = trim((string)ba_col($row, 'hostname', ''));
+        if ($name === '') {
+            $name = trim((string)ba_col($row, 'ip', ''));
         }
-        $ins->execute([$deviceId, (int)$postedNo[$i], (int)$uText, min(60, $memberH)]);
+        if ($name === '') {
+            $name = 'Switch';
+        }
+        $rows[] = ['id' => $id, 'label' => $name];
     }
+    $st->closeCursor();
+    if ($currentMasterId > 0 && $currentMasterId !== $deviceId && !isset($seen[$currentMasterId])) {
+        $rows[] = ['id' => $currentMasterId, 'label' => 'Current master'];
+    }
+    return $rows;
+}
+
+/** Rack-line group. The master uses its own id. A member uses the master id. */
+function ba_stack_line_key(array $device): int {
+    if ((int)ba_col($device, 'switch_stack', 0) !== 1) {
+        return 0;
+    }
+    $role = strtolower(trim((string)ba_col($device, 'stack_role', '')));
+    if ($role === 'master') {
+        $id = (int)ba_col($device, 'id', 0);
+        return $id > 0 ? $id : 0;
+    }
+    if ($role === 'member') {
+        $masterId = (int)ba_col($device, 'stack_master_id', 0);
+        return $masterId > 0 ? $masterId : 0;
+    }
+    return 0;
 }
 
 /** Vertical center of a U span, measured from the top of the rack picture. */
@@ -852,6 +830,7 @@ function page_topology(PDO $db, array $user): void {
             FROM devices d
             LEFT JOIN switch_walk w ON w.device_id = d.id
             WHERE LOWER(COALESCE(d.kind,'ups')) = 'switch'
+              AND LOWER(COALESCE(d.stack_role,'')) <> 'member'
               AND (d.decommissioned_at IS NULL OR d.decommissioned_at = '')"
         . $scopeSql
         . ' ORDER BY d.hostname, d.id';
@@ -908,7 +887,7 @@ function page_topology(PDO $db, array $user): void {
         echo '<div class="flash err">' . h($err) . '</div>';
     }
     echo '<h1>Topology</h1>';
-    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A switch stack stays one switch. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
+    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A stack is one switch on this map. The master is the switch that is managed. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
     if ($switches === []) {
         echo '<p>No switches are marked for this map.</p>';
         ba_layout_end();

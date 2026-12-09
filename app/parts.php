@@ -530,6 +530,129 @@ function ba_parts_compose_device_image(PDO $db, int $deviceId): string
     return $public;
 }
 
+function ba_switch_network_module_id(PDO $db, int $deviceId): int
+{
+    if ($deviceId < 1) {
+        return 0;
+    }
+    ba_ensure_parts_schema($db);
+    $row = ba_parts_row(
+        $db,
+        "SELECT part_template_id FROM device_parts WHERE device_id=? AND part_kind='network_module' ORDER BY id",
+        [$deviceId]
+    );
+    return $row ? (int)($row['part_template_id'] ?? 0) : 0;
+}
+
+/** @return list<array<string,mixed>> */
+function ba_switch_network_module_options(PDO $db, int $currentId = 0): array
+{
+    ba_ensure_parts_schema($db);
+    if ($currentId > 0) {
+        return ba_parts_rows(
+            $db,
+            "SELECT id, name, vendor, model FROM part_templates WHERE part_kind='network_module' AND (COALESCE(is_active,1)=1 OR id=?) ORDER BY name, id",
+            [$currentId]
+        );
+    }
+    return ba_parts_rows(
+        $db,
+        "SELECT id, name, vendor, model FROM part_templates WHERE part_kind='network_module' AND COALESCE(is_active,1)=1 ORDER BY name, id"
+    );
+}
+
+function ba_switch_network_module_bay(PDO $db, array $device): ?array
+{
+    foreach (ba_parts_layout_of(ba_parts_switch_template($db, $device)) as $slot) {
+        if (($slot['kind'] ?? '') === 'network_module') {
+            return $slot;
+        }
+    }
+    return null;
+}
+
+/** Empty when the picture matches the choice. A sentence when the module or the picture needs attention. */
+function ba_switch_apply_network_module(PDO $db, int $deviceId, array $device, string $posted): string
+{
+    if (strtolower(trim((string)ba_col($device, 'kind', ''))) !== 'switch') {
+        return '';
+    }
+    ba_ensure_parts_schema($db);
+    $wantedText = trim($posted);
+    $wantedId = 0;
+    if ($wantedText !== '') {
+        if (preg_match('/^[0-9]+$/', $wantedText) !== 1) {
+            return 'Choose a network module from the list.';
+        }
+        $wantedId = (int)$wantedText;
+        if ($wantedId < 1) {
+            return 'Choose a network module from the list.';
+        }
+    }
+    if ($wantedId === ba_switch_network_module_id($db, $deviceId)) {
+        return '';
+    }
+    $partTpl = null;
+    if ($wantedId > 0) {
+        $partTpl = ba_part_template($db, $wantedId);
+        $active = $partTpl && (int)($partTpl['is_active'] ?? 1) === 1;
+        $kindOk = $partTpl && (string)($partTpl['part_kind'] ?? '') === 'network_module';
+        if (!$partTpl || !$kindOk || !$active) {
+            return 'Choose a network module from the list.';
+        }
+    }
+    $bay = ba_switch_network_module_bay($db, $device);
+    if ($wantedId > 0 && $bay === null) {
+        return 'Add a network module bay on this switch template before choosing a module.';
+    }
+    $own = !$db->inTransaction();
+    if ($own) {
+        $db->beginTransaction();
+    }
+    try {
+        ba_pp_exec($db, "DELETE FROM device_parts WHERE device_id=? AND part_kind='network_module'", [$deviceId]);
+        if ($wantedId > 0 && $partTpl && $bay) {
+            $spec = ba_parts_spec_from_row($partTpl);
+            ba_pp_exec(
+                $db,
+                'INSERT INTO device_parts (device_id, slot_key, part_template_id, part_kind, weight_kg, port_count, port_type, port_speed, mgmt_port_count, input_count, plug_type, input_voltage, watts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                [
+                    $deviceId,
+                    (string)$bay['key'],
+                    $wantedId,
+                    'network_module',
+                    $spec['weight_kg'],
+                    $spec['port_count'],
+                    $spec['port_type'],
+                    $spec['port_speed'],
+                    $spec['mgmt_port_count'],
+                    $spec['input_count'],
+                    $spec['plug_type'],
+                    $spec['input_voltage'],
+                    $spec['watts'],
+                ]
+            );
+        }
+        if ($own) {
+            $db->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own && $db->inTransaction()) {
+            $db->rollBack();
+        }
+        return 'The network module could not be saved.';
+    }
+    if (function_exists('ba_audit')) {
+        ba_audit($db, 'network_module', 'device', (string)$deviceId, $wantedId > 0 ? (string)$wantedId : 'none');
+    }
+    try {
+        ba_parts_compose_device_image($db, $deviceId);
+    } catch (Throwable $e) {
+        return 'The network module is saved. The switch image could not be built.';
+    }
+    return '';
+}
+
 function ba_part_picture_dir(int $id): string
 {
     return BA_ROOT . '\\public\\assets\\tpl\\parts\\' . $id;

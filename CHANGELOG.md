@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.139] - 2026-12-09
+
+- Each physical switch is its own inventory device. Check Part of a stack, then choose Master or Member. A member picks the master switch and a member number from 1 to 8. Leave the address empty when the master is the switch you manage.
+- The rack picture draws a bright green line through the switches in that stack when two or more sit on the same face. A patch panel can sit between them. The line shows on the closet rack strip, the rack front and rear, and the closet fronts on the NOC wall. One switch on a face draws no line.
+- The extra member rows that used to sit on one device are removed when the site opens. Add each of those switches as its own device. A switch that is already checked stays checked. The next save chooses Master or Member.
+- Network module on a switch paints that module onto the rack picture. The switch template needs a network module bay, and the module needs a picture. Leave the list empty when the switch has no network module.
+- The topology map shows the master. A stack member stays in inventory and stays off the map. GigabitEthernet2/0/20 on the master is member 2.
+- The map stays on Topology. The public status page is unchanged.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- collector.py did not change, so this release does not recycle the collector. The member skip is picked up the next time the collector process starts. The writer does not need a restart.
+
 ## [0.5.138] - 2026-12-07
 
 - Edge switches sit on a wide ring that uses the height of the topology map. The Radius control above the map sets how far those dots sit from the middle. The cores stay in the middle. The last Radius choice stays in this browser.
