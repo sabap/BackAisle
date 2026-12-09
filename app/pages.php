@@ -1020,6 +1020,89 @@ function page_api_search(PDO $db): void
     echo json_encode(ba_search_lookup($db, $q), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 
+/** Inventory heading for a stack member that has no hostname and no address. */
+function ba_stack_member_label(array $row): string
+{
+    if (strtolower(trim((string)ba_col($row, 'stack_role', ''))) !== 'member') {
+        return '';
+    }
+    $n = (int)ba_col($row, 'switch_member', 0);
+    return ($n >= 1 && $n <= 8) ? ('Member ' . $n) : 'Member';
+}
+
+/**
+ * Add a switch that belongs to a stack. Location comes from the master.
+ * Address, hostname, credentials, and sensor expected stay empty.
+ *
+ * @param array<string,mixed> $post
+ * @return array{id:int,error:string,template_error:string,used_template:bool}
+ */
+function ba_add_stack_member(PDO $db, array $user, array $post): array
+{
+    $fail = static function (string $msg): array {
+        return ['id' => 0, 'error' => $msg, 'template_error' => '', 'used_template' => false];
+    };
+    $kind = ba_kind_allowed((string)($post['kind'] ?? 'ups'), 'ups');
+    if ($kind !== 'switch') {
+        return $fail('A stack member is a switch.');
+    }
+    try {
+        ba_add_template_guard($db, (int)($post['template_id'] ?? 0), $kind, '');
+    } catch (Throwable $e) {
+        return $fail($e->getMessage());
+    }
+    $stackPost = [
+        'stack_role' => 'member',
+        'stack_master_id' => (int)($post['stack_master_id'] ?? 0),
+        'switch_member' => (int)($post['switch_member'] ?? 0),
+    ];
+    $stackErr = function_exists('ba_stack_role_error')
+        ? ba_stack_role_error($db, $user, 0, 'switch', 1, 0, $stackPost)
+        : 'Choose the master switch for this member.';
+    if ($stackErr !== '') {
+        return $fail($stackErr);
+    }
+    $master = function_exists('ba_stack_master_row') ? ba_stack_master_row($db, (int)$stackPost['stack_master_id']) : null;
+    if (!$master) {
+        return $fail('That switch is not a stack master.');
+    }
+    $db->prepare("INSERT INTO devices (ip, hostname, site, building, idf_closet, rack, circuit, load_notes, sensor_expected, is_simulated, enabled, kind) VALUES (?,?,?,?,?,?,?,?,?,0,1,?)")
+        ->execute([
+            '',
+            '',
+            trim((string)ba_col($master, 'site', '')),
+            trim((string)ba_col($master, 'building', '')),
+            trim((string)ba_col($master, 'idf_closet', '')),
+            trim((string)ba_col($master, 'rack', '')),
+            trim((string)($post['circuit'] ?? '')),
+            '',
+            0,
+            'switch',
+        ]);
+    $newId = ba_last_id($db);
+    if ($newId < 1) {
+        return $fail('The stack member was not added.');
+    }
+    ba_pp_exec($db, 'UPDATE devices SET department_id=? WHERE id=?', [ba_device_department_choice($user), $newId]);
+    $gid = (int)ba_col($master, 'group_id', 0);
+    if ($gid > 0) {
+        ba_pp_exec($db, 'UPDATE devices SET group_id=? WHERE id=?', [$gid, $newId]);
+    }
+    ba_store_stack_role($db, $newId, 'switch', 1, $stackPost);
+    $usedTemplate = false;
+    $tid = (int)($post['template_id'] ?? 0);
+    if ($tid > 0) {
+        try {
+            ba_apply_template($db, $newId, $tid);
+            $usedTemplate = true;
+        } catch (Throwable $e) {
+            return ['id' => $newId, 'error' => '', 'template_error' => $e->getMessage(), 'used_template' => false];
+        }
+    }
+    ba_pp_exec($db, 'UPDATE devices SET snmp_profile_id=?, web_credential_id=?, sensor_expected=? WHERE id=?', [null, null, 0, $newId]);
+    return ['id' => $newId, 'error' => '', 'template_error' => '', 'used_template' => $usedTemplate];
+}
+
 function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFactory): void
 {
     if (!$canEdit && !$canFactory) {
@@ -1079,9 +1162,38 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
         echo '<p class="muted">BackAisle writes this profile after the factory sign-in. The card keeps its own address and name. Minimum firmware and the battery date still follow Power, Vendors.</p>';
         echo '</div></div>';
     }
+    if ($canEdit) {
+        $masters = function_exists('ba_stack_master_choices') ? ba_stack_master_choices($db, $user, 0, 0) : [];
+        echo '<fieldset data-add-stack-wrap hidden disabled>';
+        echo '<label><input type="checkbox" name="add_stack_member" value="1" data-add-stack> Stack member</label>';
+        echo '<p class="muted">Check this to add a stack member without entering the managed switch again. Choose the master and a member number from 1 to 8. Site, building, IDF closet, and rack label come from that master. IP, hostname, SNMPv3 credentials, the web login, and sensor expected are hidden. A template can still set the model and the height. Credentials on that template are not copied onto the member. Leave this off to add a switch the usual way.</p>';
+        echo '<fieldset data-add-member-fields hidden disabled>';
+        echo '<label for="add-stack-master">Master switch</label><select id="add-stack-master" name="stack_master_id">';
+        echo '<option value="">(choose a master)</option>';
+        foreach ($masters as $choice) {
+            $cid = (int)($choice['id'] ?? 0);
+            if ($cid < 1) {
+                continue;
+            }
+            echo '<option value="' . $cid . '"'
+                . ' data-site="' . h((string)($choice['site'] ?? '')) . '"'
+                . ' data-building="' . h((string)($choice['building'] ?? '')) . '"'
+                . ' data-idf="' . h((string)($choice['idf_closet'] ?? '')) . '"'
+                . ' data-rack="' . h((string)($choice['rack'] ?? '')) . '">'
+                . h((string)($choice['label'] ?? 'Switch')) . '</option>';
+        }
+        echo '</select>';
+        if (!$masters) {
+            echo '<p class="muted">No stack master is stored yet. Open the managed switch and mark it as Master before using this shortcut.</p>';
+        }
+        echo '<label for="add-member-no">Member number</label><input id="add-member-no" name="switch_member" type="number" min="1" max="8">';
+        echo '</fieldset></fieldset>';
+    }
     echo '<label for="add-template-id">Template</label><select id="add-template-id" name="template_id">' . ba_template_options($db) . '</select>';
     echo '<p class="muted" data-add-no-template hidden>No template is stored for this vendor yet. You can enter this unit by hand.</p>';
-    echo '<p class="muted">Pick a template when this hardware is already in the catalog. It fills the model, the height, the outlets, the credentials, and the model profile. A credential choice here overrides the template.</p>';
+    echo '<p class="muted">Pick a template when this hardware is already in the catalog. It fills the model, the height, the outlets, and the model profile.</p>';
+    echo '<div data-add-managed>';
+    echo '<p class="muted">A credential choice here overrides the template.</p>';
     if (ba_editor($user, 'edit_snmp')) {
         echo '<label for="add-snmp-id">SNMPv3 credentials</label><select id="add-snmp-id" name="snmp_profile_id"><option value="">(from the template, or the site default)</option>';
         $snmpSt = $db->query('SELECT id, name FROM snmp_profiles ORDER BY name');
@@ -1100,14 +1212,18 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
     echo '<p class="muted" data-add-cred-on hidden>This login is written onto the card. The first connection uses the factory account. Choose a login that is not the factory account. Site default uses UPS_WEB_USER when that is set.</p>';
     echo '<label for="add-ip">IP</label><input id="add-ip" name="ip" placeholder="IP" required>';
     echo '<label for="add-host">Hostname</label><input id="add-host" name="hostname" placeholder="hostname">';
+    echo '</div>';
     echo '<label for="add-site">Site</label><input id="add-site" name="site" value="Hospital" placeholder="site">';
     echo '<label for="add-building">Building</label><input id="add-building" name="building" placeholder="building">';
     echo '<label for="add-closet">IDF / closet</label><input id="add-closet" name="idf_closet" placeholder="IDF/closet">';
     echo '<label for="add-rack">Rack label</label><input id="add-rack" name="rack" placeholder="rack label">';
+    echo '<p class="muted" data-add-place-note hidden>Filled from the master.</p>';
     echo '<label for="add-circuit">Circuit</label><input id="add-circuit" name="circuit" placeholder="circuit">';
     ba_department_field($db, $user, null);
+    echo '<div data-add-managed>';
     echo '<input type="hidden" name="sensor_expected" value="0">';
     echo '<label class="muted"><input type="checkbox" name="sensor_expected" value="1" checked data-add-sensor> sensor expected</label>';
+    echo '</div>';
     echo '<button data-add-submit>Add device</button>';
     echo '<p class="muted">Leave the template empty to enter this unit by hand. You can save it as a template afterward. Model, serial, and firmware fill in on the next poll.</p>';
     echo '</fieldset></form>';
@@ -1136,6 +1252,12 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
   var submit = form.querySelector('[data-add-submit]');
   var sensor = form.querySelector('[data-add-sensor]');
   var emptyNote = form.querySelector('[data-add-no-template]');
+  var stackWrap = form.querySelector('[data-add-stack-wrap]');
+  var stackBox = form.querySelector('[data-add-stack]');
+  var memberFields = form.querySelector('[data-add-member-fields]');
+  var masterSelect = form.querySelector('#add-stack-master');
+  var placeNote = form.querySelector('[data-add-place-note]');
+  var managed = form.querySelectorAll('[data-add-managed]');
   var canFactory = form.getAttribute('data-can-factory') === '1';
   var factoryOnly = form.getAttribute('data-factory-only') === '1';
 
@@ -1196,6 +1318,56 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
       if (router) sensor.checked = false;
       sensor.disabled = router;
     }
+    paintStack();
+  }
+  function fillFromMaster() {
+    if (!masterSelect) return;
+    var opt = masterSelect.options[masterSelect.selectedIndex];
+    if (!opt || !opt.value) return;
+    function put(id, attr) {
+      var input = document.getElementById(id);
+      if (!input) return;
+      input.value = opt.getAttribute(attr) || '';
+    }
+    put('add-site', 'data-site');
+    put('add-building', 'data-building');
+    put('add-closet', 'data-idf');
+    put('add-rack', 'data-rack');
+  }
+  function paintStack() {
+    var isSwitch = kindInput.value === 'switch';
+    var on = isSwitch && stackBox && stackBox.checked;
+    if (!isSwitch && stackBox) stackBox.checked = false;
+    if (stackWrap) {
+      stackWrap.hidden = !isSwitch;
+      stackWrap.disabled = !isSwitch;
+    }
+    if (memberFields) {
+      memberFields.hidden = !on;
+      memberFields.disabled = !on;
+    }
+    if (masterSelect) masterSelect.required = on;
+    var memberNo = document.getElementById('add-member-no');
+    if (memberNo) memberNo.required = on;
+    managed.forEach(function (el) {
+      el.hidden = on;
+      el.querySelectorAll('input, select, textarea').forEach(function (ctrl) {
+        if (ctrl.type === 'hidden') return;
+        if (on) ctrl.disabled = true;
+        else if (!ctrl.hasAttribute('data-add-sensor')) ctrl.disabled = false;
+      });
+    });
+    if (sensor && !on && kindInput.value !== 'router') sensor.disabled = false;
+    var ip = document.getElementById('add-ip');
+    if (ip) ip.required = !on;
+    ['add-site', 'add-building', 'add-closet', 'add-rack'].forEach(function (id) {
+      var input = document.getElementById(id);
+      if (input) input.readOnly = on;
+    });
+    if (placeNote) placeNote.hidden = !on;
+    if (submit && on) submit.textContent = 'Add stack member';
+    else if (submit && actInput && actInput.value !== 'add_default') submit.textContent = 'Add device';
+    if (on) fillFromMaster();
   }
   function resetWizard() {
     form.reset();
@@ -1222,8 +1394,11 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
       filterTemplates();
       paintFactory();
       show('fields');
-      var ip = form.querySelector('#add-ip');
-      if (ip) ip.focus();
+      if (stackBox && stackBox.checked && masterSelect) masterSelect.focus();
+      else {
+        var ip = form.querySelector('#add-ip');
+        if (ip) ip.focus();
+      }
     });
   });
   form.querySelectorAll('[data-add-vendor]').forEach(function (btn) {
@@ -1253,6 +1428,11 @@ function ba_add_device_modal(PDO $db, array $user, bool $canEdit, bool $canFacto
     });
   });
   if (factoryBox) factoryBox.addEventListener('change', paintFactory);
+  if (stackBox) stackBox.addEventListener('change', function () {
+    paintStack();
+    if (stackBox.checked && masterSelect) masterSelect.focus();
+  });
+  if (masterSelect) masterSelect.addEventListener('change', fillFromMaster);
   document.addEventListener('click', function (ev) {
     var opener = ev.target.closest ? ev.target.closest('[data-open-modal="modal-add-device"]') : null;
     if (!opener) return;
@@ -1430,6 +1610,22 @@ function page_devices(PDO $db, array $user): void {
             exit;
         }
         if ($canEditDevices && $act === 'add') {
+            if ((string)($_POST['add_stack_member'] ?? '') === '1') {
+                $made = ba_add_stack_member($db, $user, $_POST);
+                if ($made['error'] !== '') {
+                    header('Location: ' . ba_href('/devices?bad=1&msg=' . rawurlencode($made['error'])));
+                    exit;
+                }
+                $newId = (int)$made['id'];
+                if ($made['template_error'] !== '') {
+                    header('Location: ' . ba_href('/device?id=' . $newId . '&err=' . rawurlencode($made['template_error'])));
+                    exit;
+                }
+                ba_audit($db, 'add_device', 'device', (string)$newId);
+                $offer = empty($made['used_template']) && ba_editor($user, 'edit_templates');
+                header('Location: ' . ba_href('/device?id=' . $newId . ($offer ? '&save_as=1' : '')));
+                exit;
+            }
             $ip = trim($_POST['ip'] ?? '');
             if (filter_var($ip, FILTER_VALIDATE_IP)) {
                 $kind = ba_kind_allowed((string)($_POST['kind'] ?? 'ups'), 'ups');
@@ -1626,7 +1822,11 @@ function page_devices(PDO $db, array $user): void {
             echo '</td>';
         }
         echo '<td>'.h(ba_kind_label($r['kind'] ?? 'ups')).($retired ? ' <span class="muted">decommissioned</span>' : '').'</td>';
-        echo '<td><a href="/device.php?id='.(int)$r['id'].'">'.h($r['ip'] ?: '—').'</a></td><td>'.h($r['hostname']).'</td><td>'.h($r['model']).'</td>';
+        $hostCell = trim((string)$r['hostname']);
+        if ($hostCell === '') {
+            $hostCell = ba_stack_member_label($r);
+        }
+        echo '<td><a href="/device.php?id='.(int)$r['id'].'">'.h($r['ip'] ?: '—').'</a></td><td>'.h($hostCell).'</td><td>'.h($r['model']).'</td>';
         echo '<td>';
         if (!empty($r['template_id']) && isset($tplNames[(int)$r['template_id']])) {
             echo '<a href="'.h(ba_href('/templates?id='.(int)$r['template_id'])).'">'.h($tplNames[(int)$r['template_id']]).'</a>';
@@ -1782,7 +1982,10 @@ function ba_render_device_stage(array $r, array $faces, string $deptName): void
     ][$worst] ?? 'ok';
     $title = trim((string)ba_col($r, 'hostname', ''));
     if ($title === '') {
-        $title = (string)ba_col($r, 'ip', '');
+        $title = trim((string)ba_col($r, 'ip', ''));
+    }
+    if ($title === '') {
+        $title = ba_stack_member_label($r);
     }
     $bits = [];
     foreach (['site', 'building', 'idf_closet'] as $key) {
@@ -2222,7 +2425,11 @@ function page_device(PDO $db, array $user): void {
         $deptName = trim((string)($dst->fetchColumn() ?: ''));
         $dst->closeCursor();
     }
-    ba_layout_start($r['hostname'] ?: $r['ip'], 'devices');
+    $pageTitle = trim((string)($r['hostname'] ?: $r['ip']));
+    if ($pageTitle === '') {
+        $pageTitle = ba_stack_member_label($r);
+    }
+    ba_layout_start($pageTitle, 'devices');
     if (!empty($_GET['err'])) echo '<div class="flash err">'.h((string)$_GET['err']).'</div>';
     if (!empty($_GET['job'])) {
         $jobId = (int)$_GET['job'];

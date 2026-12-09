@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.140] - 2026-12-09
+
+- Inventory, Add device, has Stack member for a switch. Choose the master and a member number from 1 to 8. Site, building, IDF closet, and rack label come from that master. The closet group is copied with them.
+- IP, hostname, SNMPv3 credentials, the web login, and sensor expected stay hidden. Those stay on the master. A template can still set the model and the height. Credentials on that template are not copied onto the member.
+- Leave Stack member off to add a switch the usual way. The device page still has Part of a stack, with Master or Member.
+- A member with no hostname shows as Member and its number on the inventory list and on the device page. Place it on the rack afterward. The green line draws when two or more switches from that stack sit on the same face.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- collector.py did not change. The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.139] - 2026-12-09
 
 - Each physical switch is its own inventory device. Check Part of a stack, then choose Master or Member. A member picks the master switch and a member number from 1 to 8. Leave the address empty when the master is the switch you manage.

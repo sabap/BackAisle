@@ -114,7 +114,7 @@ function ba_stack_master_row(PDO $db, int $masterId): ?array {
     if ($masterId < 1) {
         return null;
     }
-    $st = $db->prepare('SELECT id, hostname, ip, kind, switch_stack, stack_role, department_id FROM devices WHERE id=?');
+    $st = $db->prepare('SELECT id, hostname, ip, kind, switch_stack, stack_role, department_id, site, building, idf_closet, rack, group_id FROM devices WHERE id=?');
     $st->execute([$masterId]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     $st->closeCursor();
@@ -210,12 +210,12 @@ function ba_store_stack_role(PDO $db, int $deviceId, string $kind, ?int $stackFl
 /**
  * In-scope stack masters, plus the current master when it is outside that list.
  *
- * @return list<array{id:int,label:string}>
+ * @return list<array{id:int,label:string,site:string,building:string,idf_closet:string,rack:string}>
  */
 function ba_stack_master_choices(PDO $db, array $user, int $deviceId, int $currentMasterId): array {
     ba_ensure_topology_schema($db);
     [$scopeSql, $scopeParams] = function_exists('ba_alert_scope_sql') ? ba_alert_scope_sql($user) : ['', []];
-    $sql = "SELECT d.id, d.hostname, d.ip FROM devices d
+    $sql = "SELECT d.id, d.hostname, d.ip, d.site, d.building, d.idf_closet, d.rack FROM devices d
             WHERE LOWER(COALESCE(d.kind,'ups'))='switch'
               AND COALESCE(d.switch_stack,0)=1
               AND LOWER(COALESCE(d.stack_role,''))='master'
@@ -239,11 +239,25 @@ function ba_stack_master_choices(PDO $db, array $user, int $deviceId, int $curre
         if ($name === '') {
             $name = 'Switch';
         }
-        $rows[] = ['id' => $id, 'label' => $name];
+        $rows[] = [
+            'id' => $id,
+            'label' => $name,
+            'site' => trim((string)ba_col($row, 'site', '')),
+            'building' => trim((string)ba_col($row, 'building', '')),
+            'idf_closet' => trim((string)ba_col($row, 'idf_closet', '')),
+            'rack' => trim((string)ba_col($row, 'rack', '')),
+        ];
     }
     $st->closeCursor();
     if ($currentMasterId > 0 && $currentMasterId !== $deviceId && !isset($seen[$currentMasterId])) {
-        $rows[] = ['id' => $currentMasterId, 'label' => 'Current master'];
+        $rows[] = [
+            'id' => $currentMasterId,
+            'label' => 'Current master',
+            'site' => '',
+            'building' => '',
+            'idf_closet' => '',
+            'rack' => '',
+        ];
     }
     return $rows;
 }
