@@ -2377,17 +2377,6 @@ function page_device(PDO $db, array $user): void {
             }
             ba_pp_exec($db, 'UPDATE devices SET decommissioned_at=? WHERE id=?', [$decom, $id]);
             ba_audit($db, 'update_device', 'device', (string)$id, $newIp !== $r['ip'] ? 'ip '.$r['ip'].' -> '.$newIp : null);
-            if (function_exists('ba_switch_apply_network_module')) {
-                $freshSt = $db->prepare('SELECT * FROM devices WHERE id=?');
-                $freshSt->execute([$id]);
-                $fresh = $freshSt->fetch() ?: $r;
-                $freshSt->closeCursor();
-                $moduleErr = ba_switch_apply_network_module($db, (int)$id, is_array($fresh) ? $fresh : $r, (string)($_POST['network_module_id'] ?? ''));
-                if ($moduleErr !== '') {
-                    header('Location: ' . ba_href('/device?id='.$id.'&err='.rawurlencode($moduleErr)));
-                    exit;
-                }
-            }
         }
         if (isset($_POST['apply_template'])) {
             try {
@@ -2601,34 +2590,6 @@ function page_device(PDO $db, array $user): void {
               <p class="muted">A member is its own asset. Leave the address empty when the master is the switch you manage. The topology map shows the master.</p>
             </div>
           </div>
-          <label>Network module</label>
-          <select name="network_module_id">
-            <option value="">(none)</option>
-            <?php
-              $moduleNow = function_exists('ba_switch_network_module_id') ? ba_switch_network_module_id($db, (int)$id) : 0;
-              $moduleOptions = function_exists('ba_switch_network_module_options') ? ba_switch_network_module_options($db, $moduleNow) : [];
-              foreach ($moduleOptions as $opt):
-                  $optId = (int)($opt['id'] ?? 0);
-                  if ($optId < 1) {
-                      continue;
-                  }
-                  $vendor = trim((string)($opt['vendor'] ?? ''));
-                  $modName = trim((string)($opt['name'] ?? ''));
-                  $modModel = trim((string)($opt['model'] ?? ''));
-                  $bits = [];
-                  if ($vendor !== '') {
-                      $bits[] = $vendor;
-                  }
-                  $bits[] = $modName !== '' ? $modName : ($modModel !== '' ? $modModel : 'Network module');
-                  if ($modModel !== '' && $modModel !== $modName) {
-                      $bits[] = $modModel;
-                  }
-                  $sel = $optId === $moduleNow ? ' selected' : '';
-            ?>
-            <option value="<?= $optId ?>"<?= $sel ?>><?= h(implode(' ', $bits)) ?></option>
-            <?php endforeach; ?>
-          </select>
-          <p class="muted">The picture is drawn on the rack. Leave this empty when this switch has no network module. The switch template needs a network module bay, and the module needs a picture.</p>
         </div>
         <?php
           $placementNow = 'none';

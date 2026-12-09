@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.141] - 2026-12-09
+
+- The switch section of device properties no longer has a Network module list. Add a network module from the chassis section on that page, or from the template kit.
+- Saving the rest of the device form does not add or remove an installed module.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- collector.py did not change. The collector does not need a restart. The writer does not need a restart.
+
 ## [0.5.140] - 2026-12-09
 
 - Inventory, Add device, has Stack member for a switch. Choose the master and a member number from 1 to 8. Site, building, IDF closet, and rack label come from that master. The closet group is copied with them.
