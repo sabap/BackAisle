@@ -10,6 +10,7 @@ function ba_ensure_topology_schema(PDO $db): void {
     if (ba_db_driver() === 'sqlsrv') {
         ba_ensure_column($db, 'devices', 'switch_role', 'NVARCHAR(16) NULL');
         ba_ensure_column($db, 'devices', 'switch_vrrp', 'INT NULL');
+        ba_ensure_column($db, 'devices', 'topology_exclude', 'INT NULL');
         ba_ensure_column($db, 'devices', 'switch_stack', 'INT NULL');
         ba_ensure_column($db, 'devices', 'switch_member', 'INT NULL');
         ba_ensure_column($db, 'devices', 'stack_role', 'NVARCHAR(16) NULL');
@@ -73,6 +74,7 @@ function ba_ensure_topology_schema(PDO $db): void {
     }
     ba_ensure_column($db, 'devices', 'switch_role', 'TEXT');
     ba_ensure_column($db, 'devices', 'switch_vrrp', 'INTEGER');
+    ba_ensure_column($db, 'devices', 'topology_exclude', 'INTEGER');
     ba_ensure_column($db, 'devices', 'switch_stack', 'INTEGER');
     ba_ensure_column($db, 'devices', 'switch_member', 'INTEGER');
     ba_ensure_column($db, 'devices', 'stack_role', 'TEXT');
@@ -1065,6 +1067,45 @@ function ba_topology_node_link_end(array $node): string {
     return '</a>';
 }
 
+/** Excluded switches stay off the map even when a stored CDP row names them. Department scope does not apply. */
+function ba_topology_excluded_ids(PDO $db): array
+{
+    $ids = [];
+    $st = $db->query(
+        "SELECT id FROM devices
+         WHERE LOWER(COALESCE(kind,'ups')) = 'switch'
+           AND COALESCE(topology_exclude, 0) = 1"
+    );
+    if ($st) {
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $id = (int)ba_col($row, 'id', 0);
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+        }
+        $st->closeCursor();
+    }
+    return $ids;
+}
+
+/** @param array<int,array<string,mixed>> $links @param array<int,bool> $excluded */
+function ba_topology_drop_excluded_links(array $links, array $excluded): array
+{
+    if ($excluded === [] || $links === []) {
+        return $links;
+    }
+    $kept = [];
+    foreach ($links as $link) {
+        $local = (int)ba_col($link, 'device_id', 0);
+        $neighbor = (int)ba_col($link, 'neighbor_device_id', 0);
+        if (isset($excluded[$local]) || ($neighbor > 0 && isset($excluded[$neighbor]))) {
+            continue;
+        }
+        $kept[] = $link;
+    }
+    return $kept;
+}
+
 function ba_topology_read_request(PDO $db, array $user): void {
     ba_ensure_topology_schema($db);
     $id = (int)($_POST['id'] ?? 0);
@@ -1086,6 +1127,9 @@ function ba_topology_read_request(PDO $db, array $user): void {
     $st->closeCursor();
     if (!$device || strtolower(trim((string)ba_col($device, 'kind', ''))) !== 'switch' || !ba_can_edit_device($user, $device)) {
         $fail('You cannot request a neighbor read for this switch.');
+    }
+    if ((int)ba_col($device, 'topology_exclude', 0) === 1) {
+        $fail('This switch is excluded from the topology map.');
     }
     $have = $db->prepare('SELECT device_id FROM switch_walk WHERE device_id=?');
     $have->execute([$id]);
@@ -1119,6 +1163,7 @@ function page_topology(PDO $db, array $user): void {
             LEFT JOIN switch_walk w ON w.device_id = d.id
             WHERE LOWER(COALESCE(d.kind,'ups')) = 'switch'
               AND LOWER(COALESCE(d.stack_role,'')) <> 'member'
+              AND COALESCE(d.topology_exclude, 0) <> 1
               AND (d.decommissioned_at IS NULL OR d.decommissioned_at = '')"
         . $scopeSql
         . ' ORDER BY d.hostname, d.id';
@@ -1156,6 +1201,7 @@ function page_topology(PDO $db, array $user): void {
         $lst->execute($ids);
         $links = $lst->fetchAll(PDO::FETCH_ASSOC);
         $lst->closeCursor();
+        $links = ba_topology_drop_excluded_links($links, ba_topology_excluded_ids($db));
         $links = ba_topology_attach_if_notes($db, $links);
     }
     $built = ba_topology_build($switches, $links);
@@ -1176,7 +1222,7 @@ function page_topology(PDO $db, array $user): void {
         echo '<div class="flash err">' . h($err) . '</div>';
     }
     echo '<h1>Topology</h1>';
-    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A stack is one switch on this map. The master is the switch that is managed. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. Each CDP link stores octet counters, and a rate shows after two reads. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
+    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A stack is one switch on this map. The master is the switch that is managed. GigabitEthernet2/0/20 is member 2. A switch marked Exclude from topology stays on the rack and stays off this map. Lines come from CDP. The moving glow is not a traffic reading. Each CDP link stores octet counters, and a rate shows after two reads. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
     if ($switches === []) {
         echo '<p>No switches are marked for this map.</p>';
         ba_layout_end();

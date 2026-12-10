@@ -2338,6 +2338,7 @@ function page_device(PDO $db, array $user): void {
             }
             $switchRole = ($kind === 'switch' && (string)($_POST['switch_role'] ?? '') === 'core') ? 'core' : null;
             $switchVrrp = ($kind === 'switch' && (string)($_POST['switch_vrrp'] ?? '') === '1') ? 1 : null;
+            $topologyExclude = ($kind === 'switch' && (string)($_POST['topology_exclude'] ?? '') === '1') ? 1 : null;
             $switchStack = ($kind === 'switch' && (string)($_POST['switch_stack'] ?? '') === '1') ? 1 : null;
             $stackErr = ba_stack_role_error(
                 $db,
@@ -2360,7 +2361,7 @@ function page_device(PDO $db, array $user): void {
                     $_POST['warranty_replace_by']?:null, isset($_POST['sensor_expected'])?1:0, isset($_POST['enabled'])?1:0,
                     $gid, $sid, $wid, $kind, $rid, $pos, $uh, $face, $tid, $onFloorSave, $id,
                 ]);
-            $db->prepare('UPDATE devices SET switch_role=?, switch_vrrp=? WHERE id=?')->execute([$switchRole, $switchVrrp, $id]);
+            $db->prepare('UPDATE devices SET switch_role=?, switch_vrrp=?, topology_exclude=? WHERE id=?')->execute([$switchRole, $switchVrrp, $topologyExclude, $id]);
             ba_store_stack_role($db, (int)$id, $kind, $switchStack, $_POST);
             $mpRaw = trim((string)($_POST['model_profile_id'] ?? ''));
             $mpid = $mpRaw === '' ? null : (int)$mpRaw;
@@ -2562,6 +2563,8 @@ function page_device(PDO $db, array $user): void {
           <p class="muted">Core switches sit in the middle of the topology map. Leave this off for an edge switch. <a href="<?= h(ba_href('/topology')) ?>">Open the topology map</a>.</p>
           <label><input type="checkbox" name="switch_vrrp" value="1"<?= (int)ba_col($r, 'switch_vrrp', 0) === 1 ? ' checked' : '' ?>> VRRP pair</label>
           <p class="muted">Check this on both switches in the pair. They sit together in the middle of the topology map. Mark both as core switches to keep the pair in the middle.</p>
+          <label><input type="checkbox" name="topology_exclude" value="1"<?= (int)ba_col($r, 'topology_exclude', 0) === 1 ? ' checked' : '' ?>> Exclude from topology</label>
+          <p class="muted">Check this for a switch that is documented on the rack but is not on this network. It stays in inventory and on the rack. It does not appear on the topology map. The collector does not read its neighbors.</p>
           <label><input type="checkbox" name="switch_stack" value="1"<?= (int)ba_col($r, 'switch_stack', 0) === 1 ? ' checked' : '' ?>> Part of a stack</label>
           <p class="muted">Check this when the switch is one of a stack. Choose Master for the switch that is managed. Choose Member for each other switch, then pick that master and the member number. Each switch stays its own inventory row. The rack picture draws a green line through the switches in the stack. Leave this off for a switch that is not stacked.</p>
           <div id="switch-stack-fields"<?= (int)ba_col($r, 'switch_stack', 0) === 1 ? '' : ' hidden' ?>>

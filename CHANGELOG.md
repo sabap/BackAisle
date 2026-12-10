@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.143] - 2026-12-10
+
+- A switch can be marked Exclude from topology. It stays in inventory and on the rack. It stays off the topology map, and the collector does not read its neighbors.
+- A stored CDP link that names that switch is left off the map, so the name does not return as a switch that is not in inventory.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- collector.py changed. The collector reloads when collector.py is newer than the running process. The writer does not need a restart.
+
 ## [0.5.142] - 2026-12-10
 
 - The neighbor read also stores the switch serial, the firmware, and the counters on each CDP link. A serial already stored is left as it is. Firmware is replaced when the switch reports one. A model is filled only when that field is empty.

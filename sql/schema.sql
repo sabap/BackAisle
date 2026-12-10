@@ -607,6 +607,8 @@ IF COL_LENGTH('devices', 'switch_role') IS NULL ALTER TABLE devices ADD switch_r
 GO
 IF COL_LENGTH('devices', 'switch_vrrp') IS NULL ALTER TABLE devices ADD switch_vrrp INT NULL;
 GO
+IF COL_LENGTH('devices', 'topology_exclude') IS NULL ALTER TABLE devices ADD topology_exclude INT NULL;
+GO
 IF COL_LENGTH('devices', 'switch_stack') IS NULL ALTER TABLE devices ADD switch_stack INT NULL;
 GO
 IF COL_LENGTH('devices', 'switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL;

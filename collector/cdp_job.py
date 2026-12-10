@@ -54,6 +54,7 @@ def _due(con, now_text: str) -> list[dict]:
            WHERE d.enabled=1
              AND LOWER(COALESCE(d.kind,'ups'))='switch'
              AND LOWER(COALESCE(d.stack_role,''))<>'member'
+             AND COALESCE(d.topology_exclude,0)<>1
              AND (d.decommissioned_at IS NULL OR d.decommissioned_at='')"""
     ).fetchall()
     due = []

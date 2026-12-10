@@ -672,6 +672,7 @@ def ensure_cdp_schema(con) -> None:
         statements = (
             "IF COL_LENGTH('devices','switch_role') IS NULL ALTER TABLE devices ADD switch_role NVARCHAR(16) NULL",
             "IF COL_LENGTH('devices','switch_vrrp') IS NULL ALTER TABLE devices ADD switch_vrrp INT NULL",
+            "IF COL_LENGTH('devices','topology_exclude') IS NULL ALTER TABLE devices ADD topology_exclude INT NULL",
             "IF COL_LENGTH('devices','switch_stack') IS NULL ALTER TABLE devices ADD switch_stack INT NULL",
             "IF COL_LENGTH('devices','switch_member') IS NULL ALTER TABLE devices ADD switch_member INT NULL",
             "IF COL_LENGTH('devices','stack_role') IS NULL ALTER TABLE devices ADD stack_role NVARCHAR(16) NULL",
@@ -719,6 +720,7 @@ def ensure_cdp_schema(con) -> None:
         return
     _add_col(con, "devices", "switch_role", "TEXT")
     _add_col(con, "devices", "switch_vrrp", "INTEGER")
+    _add_col(con, "devices", "topology_exclude", "INTEGER")
     _add_col(con, "devices", "switch_stack", "INTEGER")
     _add_col(con, "devices", "switch_member", "INTEGER")
     _add_col(con, "devices", "stack_role", "TEXT")
