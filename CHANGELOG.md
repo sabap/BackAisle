@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.142] - 2026-12-10
+
+- The neighbor read also stores the switch serial, the firmware, and the counters on each CDP link. A serial already stored is left as it is. Firmware is replaced when the switch reports one. A model is filled only when that field is empty.
+- A stack member receives the chassis that matches its member number. Switch 1 is written on the managed switch when no member is numbered 1. The other chassis rows are listed on the managed switch.
+- When CDP leaves the local port name blank, the interface name from the switch is used. The link list and the device page show speed and a rate after two reads. The moving glow is not a traffic reading.
+- Signed-in pages use app.css?v=layout23. The topology page uses topology.css?v=topo4. Login stays layout6.
+- collector.py changed. The collector reloads when collector.py is newer than the running process. The writer does not need a restart.
+
 ## [0.5.141] - 2026-12-09
 
 - The switch section of device properties no longer has a Network module list. Add a network module from the chassis section on that page, or from the template kit.

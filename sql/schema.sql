@@ -657,3 +657,50 @@ CREATE TABLE switch_walk (
   switch_count INT NULL
 );
 GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_entity')
+CREATE TABLE switch_entity (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  device_id INT NOT NULL,
+  member_no INT NULL,
+  ent_name NVARCHAR(128) NULL,
+  serial NVARCHAR(128) NULL,
+  model NVARCHAR(128) NULL,
+  firmware NVARCHAR(64) NULL,
+  read_at NVARCHAR(32) NOT NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_switch_entity_device' AND object_id = OBJECT_ID(N'switch_entity'))
+  CREATE INDEX ix_switch_entity_device ON switch_entity(device_id);
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_if_stat')
+CREATE TABLE switch_if_stat (
+  device_id INT NOT NULL,
+  if_index INT NOT NULL,
+  if_name NVARCHAR(128) NULL,
+  oper_status INT NULL,
+  speed_mbps INT NULL,
+  in_octets NVARCHAR(32) NULL,
+  out_octets NVARCHAR(32) NULL,
+  prev_in_octets NVARCHAR(32) NULL,
+  prev_out_octets NVARCHAR(32) NULL,
+  prev_read_at NVARCHAR(32) NULL,
+  read_at NVARCHAR(32) NOT NULL,
+  CONSTRAINT PK_switch_if_stat PRIMARY KEY (device_id, if_index)
+);
+GO
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'switch_if_samples')
+CREATE TABLE switch_if_samples (
+  id INT IDENTITY(1,1) PRIMARY KEY,
+  device_id INT NOT NULL,
+  if_index INT NOT NULL,
+  if_name NVARCHAR(128) NULL,
+  oper_status INT NULL,
+  speed_mbps INT NULL,
+  in_octets NVARCHAR(32) NULL,
+  out_octets NVARCHAR(32) NULL,
+  read_at NVARCHAR(32) NOT NULL
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_switch_if_samples_device' AND object_id = OBJECT_ID(N'switch_if_samples'))
+  CREATE INDEX ix_switch_if_samples_device ON switch_if_samples(device_id, read_at);
+GO

@@ -436,7 +436,7 @@ def _neighbors_from_columns(columns: dict, port_names: dict) -> list[dict]:
     return neighbors
 
 
-async def _walk_single(engine, creds, target, ctx, prefix: str) -> dict:
+async def _walk_single(engine, creds, target, ctx, prefix: str, max_rows: int = 2000) -> dict:
     from pysnmp.hlapi.v3arch.asyncio import ObjectIdentity, ObjectType, bulk_cmd
 
     found = {}
@@ -473,7 +473,7 @@ async def _walk_single(engine, creds, target, ctx, prefix: str) -> dict:
             suffix = oid[len(prefix) + 1 :]
             if suffix and all(part.isdigit() for part in suffix.split(".")):
                 found[suffix] = vb[1]
-            if len(found) >= 2000:
+            if len(found) >= max_rows:
                 stop = True
                 break
         if stop or not moved:
@@ -585,6 +585,9 @@ def self_test() -> None:
     assert classify_cdp(1) == "on"
     assert classify_cdp(2) == "off"
     assert classify_cdp(None) == "view"
+    from switch_facts import self_test as facts_self_test
+
+    facts_self_test()
 
 
 def main() -> None:

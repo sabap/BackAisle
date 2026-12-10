@@ -41,6 +41,33 @@ function ba_ensure_topology_schema(PDO $db): void {
             . "last_attempt NVARCHAR(32) NULL, last_success NVARCHAR(32) NULL, error_class NVARCHAR(32) NULL, "
             . "neighbor_count INT NULL, switch_count INT NULL)"
         );
+        $db->exec(
+            "IF OBJECT_ID('dbo.switch_entity','U') IS NULL CREATE TABLE switch_entity ("
+            . "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, member_no INT NULL, "
+            . "ent_name NVARCHAR(128) NULL, serial NVARCHAR(128) NULL, model NVARCHAR(128) NULL, "
+            . "firmware NVARCHAR(64) NULL, read_at NVARCHAR(32) NOT NULL)"
+        );
+        $db->exec(
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_entity_device' AND object_id=OBJECT_ID(N'switch_entity')) "
+            . "CREATE INDEX ix_switch_entity_device ON switch_entity(device_id)"
+        );
+        $db->exec(
+            "IF OBJECT_ID('dbo.switch_if_stat','U') IS NULL CREATE TABLE switch_if_stat ("
+            . "device_id INT NOT NULL, if_index INT NOT NULL, if_name NVARCHAR(128) NULL, oper_status INT NULL, "
+            . "speed_mbps INT NULL, in_octets NVARCHAR(32) NULL, out_octets NVARCHAR(32) NULL, "
+            . "prev_in_octets NVARCHAR(32) NULL, prev_out_octets NVARCHAR(32) NULL, prev_read_at NVARCHAR(32) NULL, "
+            . "read_at NVARCHAR(32) NOT NULL, CONSTRAINT PK_switch_if_stat PRIMARY KEY (device_id, if_index))"
+        );
+        $db->exec(
+            "IF OBJECT_ID('dbo.switch_if_samples','U') IS NULL CREATE TABLE switch_if_samples ("
+            . "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, if_index INT NOT NULL, "
+            . "if_name NVARCHAR(128) NULL, oper_status INT NULL, speed_mbps INT NULL, "
+            . "in_octets NVARCHAR(32) NULL, out_octets NVARCHAR(32) NULL, read_at NVARCHAR(32) NOT NULL)"
+        );
+        $db->exec(
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_if_samples_device' AND object_id=OBJECT_ID(N'switch_if_samples')) "
+            . "CREATE INDEX ix_switch_if_samples_device ON switch_if_samples(device_id, read_at)"
+        );
         ba_stack_clear_legacy_rows($db);
         return;
     }
@@ -88,6 +115,49 @@ function ba_ensure_topology_schema(PDO $db): void {
             switch_count INTEGER
         )"
     );
+    $db->exec(
+        "CREATE TABLE IF NOT EXISTS switch_entity (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            member_no INTEGER,
+            ent_name TEXT,
+            serial TEXT,
+            model TEXT,
+            firmware TEXT,
+            read_at TEXT NOT NULL
+        )"
+    );
+    $db->exec('CREATE INDEX IF NOT EXISTS ix_switch_entity_device ON switch_entity(device_id)');
+    $db->exec(
+        "CREATE TABLE IF NOT EXISTS switch_if_stat (
+            device_id INTEGER NOT NULL,
+            if_index INTEGER NOT NULL,
+            if_name TEXT,
+            oper_status INTEGER,
+            speed_mbps INTEGER,
+            in_octets TEXT,
+            out_octets TEXT,
+            prev_in_octets TEXT,
+            prev_out_octets TEXT,
+            prev_read_at TEXT,
+            read_at TEXT NOT NULL,
+            PRIMARY KEY (device_id, if_index)
+        )"
+    );
+    $db->exec(
+        "CREATE TABLE IF NOT EXISTS switch_if_samples (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            if_index INTEGER NOT NULL,
+            if_name TEXT,
+            oper_status INTEGER,
+            speed_mbps INTEGER,
+            in_octets TEXT,
+            out_octets TEXT,
+            read_at TEXT NOT NULL
+        )"
+    );
+    $db->exec('CREATE INDEX IF NOT EXISTS ix_switch_if_samples_device ON switch_if_samples(device_id, read_at)');
     ba_stack_clear_legacy_rows($db);
 }
 
@@ -360,7 +430,211 @@ function ba_topology_port_text(array $link, bool $localStack = false, bool $remo
     } else {
         $remote = ba_topology_stack_port($remote, $remoteStack);
     }
-    return $local . ' to ' . $remote;
+    $text = $local . ' to ' . $remote;
+    $note = trim((string)($link['if_note'] ?? ''));
+    if ($note !== '') {
+        $text .= ' (' . $note . ')';
+    }
+    return $text;
+}
+
+function ba_topology_digits(string $text): ?string {
+    $text = trim($text);
+    if ($text === '' || !ctype_digit($text)) {
+        return null;
+    }
+    $text = ltrim($text, '0');
+    if ($text === '') {
+        $text = '0';
+    }
+    $limit = (string)PHP_INT_MAX;
+    if (strlen($text) > strlen($limit)) {
+        return null;
+    }
+    if (strlen($text) === strlen($limit) && strcmp($text, $limit) > 0) {
+        return null;
+    }
+    return $text;
+}
+
+function ba_topology_bps_text(int $bps): string {
+    if ($bps < 0) {
+        return '';
+    }
+    if ($bps >= 1000000000) {
+        $shown = rtrim(rtrim(number_format($bps / 1000000000, 1, '.', ''), '0'), '.');
+        return $shown . ' Gbps';
+    }
+    if ($bps >= 1000000) {
+        $shown = rtrim(rtrim(number_format($bps / 1000000, 1, '.', ''), '0'), '.');
+        return $shown . ' Mbps';
+    }
+    if ($bps >= 1000) {
+        return (string)intdiv($bps, 1000) . ' Kbps';
+    }
+    return (string)$bps . ' bps';
+}
+
+function ba_topology_speed_text(int $mbps): string {
+    if ($mbps < 1) {
+        return '';
+    }
+    if ($mbps % 1000 === 0) {
+        return (string)intdiv($mbps, 1000) . ' Gbps';
+    }
+    if ($mbps > 1000) {
+        $shown = rtrim(rtrim(number_format($mbps / 1000, 1, '.', ''), '0'), '.');
+        return $shown . ' Gbps';
+    }
+    return (string)$mbps . ' Mbps';
+}
+
+function ba_topology_octet_bps(?string $prev, ?string $now, ?string $prevAt, ?string $readAt): ?int {
+    $before = ba_topology_digits((string)$prev);
+    $after = ba_topology_digits((string)$now);
+    if ($before === null || $after === null) {
+        return null;
+    }
+    if (strlen($after) < strlen($before) || (strlen($after) === strlen($before) && strcmp($after, $before) < 0)) {
+        return null;
+    }
+    $delta = (int)$after - (int)$before;
+    if ($delta < 0 || $delta > intdiv(PHP_INT_MAX, 8)) {
+        return null;
+    }
+    $then = strtotime(trim((string)$prevAt) . ' UTC');
+    $current = strtotime(trim((string)$readAt) . ' UTC');
+    if ($then === false || $current === false) {
+        return null;
+    }
+    $secs = $current - $then;
+    if ($secs < 1) {
+        return null;
+    }
+    return intdiv($delta * 8, $secs);
+}
+
+function ba_topology_if_note(array $stat): string {
+    $bits = [];
+    $oper = (int)ba_col($stat, 'oper_status', 0);
+    if ($oper === 1) {
+        $bits[] = 'up';
+    } elseif ($oper === 2) {
+        $bits[] = 'down';
+    }
+    $speed = ba_topology_speed_text((int)ba_col($stat, 'speed_mbps', 0));
+    if ($speed !== '') {
+        $bits[] = $speed;
+    }
+    $inBps = ba_topology_octet_bps(
+        (string)ba_col($stat, 'prev_in_octets', ''),
+        (string)ba_col($stat, 'in_octets', ''),
+        (string)ba_col($stat, 'prev_read_at', ''),
+        (string)ba_col($stat, 'read_at', '')
+    );
+    $outBps = ba_topology_octet_bps(
+        (string)ba_col($stat, 'prev_out_octets', ''),
+        (string)ba_col($stat, 'out_octets', ''),
+        (string)ba_col($stat, 'prev_read_at', ''),
+        (string)ba_col($stat, 'read_at', '')
+    );
+    if ($inBps !== null) {
+        $bits[] = 'in ' . ba_topology_bps_text($inBps);
+    }
+    if ($outBps !== null) {
+        $bits[] = 'out ' . ba_topology_bps_text($outBps);
+    }
+    return implode(', ', $bits);
+}
+
+function ba_topology_attach_if_notes(PDO $db, array $links): array {
+    if ($links === []) {
+        return $links;
+    }
+    $ids = [];
+    foreach ($links as $link) {
+        $id = (int)ba_col($link, 'device_id', 0);
+        if ($id > 0) {
+            $ids[$id] = $id;
+        }
+    }
+    if ($ids === []) {
+        return $links;
+    }
+    $idList = array_values($ids);
+    $marks = implode(',', array_fill(0, count($idList), '?'));
+    $st = $db->prepare(
+        "SELECT device_id, if_index, if_name, oper_status, speed_mbps, in_octets, out_octets, prev_in_octets, prev_out_octets, prev_read_at, read_at
+         FROM switch_if_stat WHERE device_id IN ($marks)"
+    );
+    $st->execute($idList);
+    $map = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $key = (int)ba_col($row, 'device_id', 0) . ':' . (int)ba_col($row, 'if_index', 0);
+        $map[$key] = $row;
+    }
+    $st->closeCursor();
+    $out = [];
+    foreach ($links as $link) {
+        $key = (int)ba_col($link, 'device_id', 0) . ':' . (int)ba_col($link, 'local_ifindex', 0);
+        if (isset($map[$key])) {
+            $link['if_note'] = ba_topology_if_note($map[$key]);
+        }
+        $out[] = $link;
+    }
+    return $out;
+}
+
+function ba_render_switch_report(PDO $db, int $deviceId): void {
+    if ($deviceId < 1) {
+        return;
+    }
+    ba_ensure_topology_schema($db);
+    $ent = $db->prepare('SELECT member_no, ent_name, serial, model, firmware FROM switch_entity WHERE device_id=? ORDER BY member_no, ent_name');
+    $ent->execute([$deviceId]);
+    $entities = $ent->fetchAll(PDO::FETCH_ASSOC);
+    $ent->closeCursor();
+    $ifs = $db->prepare(
+        'SELECT if_index, if_name, oper_status, speed_mbps, in_octets, out_octets, prev_in_octets, prev_out_octets, prev_read_at, read_at
+         FROM switch_if_stat WHERE device_id=? ORDER BY if_name, if_index'
+    );
+    $ifs->execute([$deviceId]);
+    $ports = $ifs->fetchAll(PDO::FETCH_ASSOC);
+    $ifs->closeCursor();
+    if ($entities === [] && $ports === []) {
+        return;
+    }
+    echo '<section class="ucard"><div class="ucard-head"><h3>Reported by the switch</h3></div><div class="ucard-body">';
+    echo '<p class="muted">The neighbor read also asks the switch for its serial, its firmware, and the counters on each CDP link. A serial already stored is left as it is. Firmware is replaced when the switch reports one. The map glow is still not a traffic reading. A rate shows after two reads.</p>';
+    if ($entities !== []) {
+        echo '<table class="topo-switches"><thead><tr><th>Member</th><th>Model</th><th>Serial</th><th>Firmware</th></tr></thead><tbody>';
+        foreach ($entities as $row) {
+            $member = (int)ba_col($row, 'member_no', 0);
+            $memberText = $member > 0 ? (string)$member : 'Chassis';
+            $model = trim((string)ba_col($row, 'model', ''));
+            $serial = trim((string)ba_col($row, 'serial', ''));
+            $firmware = trim((string)ba_col($row, 'firmware', ''));
+            echo '<tr><td>' . h($memberText) . '</td><td>' . h($model !== '' ? $model : '—') . '</td><td>' . h($serial !== '' ? $serial : '—') . '</td><td>' . h($firmware !== '' ? $firmware : '—') . '</td></tr>';
+        }
+        echo '</tbody></table>';
+    }
+    if ($ports !== []) {
+        echo '<p><strong>CDP interfaces</strong></p>';
+        echo '<table class="topo-switches"><thead><tr><th>Port</th><th>Reading</th></tr></thead><tbody>';
+        foreach ($ports as $row) {
+            $name = trim((string)ba_col($row, 'if_name', ''));
+            if ($name === '') {
+                $name = 'if ' . (int)ba_col($row, 'if_index', 0);
+            }
+            $note = ba_topology_if_note($row);
+            if ($note === '') {
+                $note = 'No counter yet';
+            }
+            echo '<tr><td>' . h($name) . '</td><td>' . h($note) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+    }
+    echo '</div></section>';
 }
 
 /** @param array<int,array<string,mixed>> $switches @param array<int,array<string,mixed>> $links */
@@ -882,6 +1156,7 @@ function page_topology(PDO $db, array $user): void {
         $lst->execute($ids);
         $links = $lst->fetchAll(PDO::FETCH_ASSOC);
         $lst->closeCursor();
+        $links = ba_topology_attach_if_notes($db, $links);
     }
     $built = ba_topology_build($switches, $links);
     $layout = ba_topology_place($built['nodes']);
@@ -901,7 +1176,7 @@ function page_topology(PDO $db, array $user): void {
         echo '<div class="flash err">' . h($err) . '</div>';
     }
     echo '<h1>Topology</h1>';
-    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A stack is one switch on this map. The master is the switch that is managed. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
+    echo '<p class="muted">Core switches sit in the middle. Every other switch is a dot until you mark it as a core on the device. A VRRP pair sits together in the middle. A stack is one switch on this map. The master is the switch that is managed. GigabitEthernet2/0/20 is member 2. Lines come from CDP. The moving glow is not a traffic reading. Each CDP link stores octet counters, and a rate shows after two reads. The Radius control sets how far the dots sit from the middle. The collector reads neighbors about every 30 minutes, and this read stays off the UPS poll.</p>';
     if ($switches === []) {
         echo '<p>No switches are marked for this map.</p>';
         ba_layout_end();

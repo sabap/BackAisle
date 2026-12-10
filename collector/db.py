@@ -693,6 +693,23 @@ def ensure_cdp_schema(con) -> None:
             "device_id INT NOT NULL PRIMARY KEY, requested INT NOT NULL CONSTRAINT DF_switch_walk_req DEFAULT 0, "
             "last_attempt NVARCHAR(32) NULL, last_success NVARCHAR(32) NULL, error_class NVARCHAR(32) NULL, "
             "neighbor_count INT NULL, switch_count INT NULL)",
+            "IF OBJECT_ID('dbo.switch_entity','U') IS NULL CREATE TABLE switch_entity ("
+            "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, member_no INT NULL, "
+            "ent_name NVARCHAR(128) NULL, serial NVARCHAR(128) NULL, model NVARCHAR(128) NULL, "
+            "firmware NVARCHAR(64) NULL, read_at NVARCHAR(32) NOT NULL)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_entity_device' AND object_id=OBJECT_ID(N'switch_entity')) "
+            "CREATE INDEX ix_switch_entity_device ON switch_entity(device_id)",
+            "IF OBJECT_ID('dbo.switch_if_stat','U') IS NULL CREATE TABLE switch_if_stat ("
+            "device_id INT NOT NULL, if_index INT NOT NULL, if_name NVARCHAR(128) NULL, oper_status INT NULL, "
+            "speed_mbps INT NULL, in_octets NVARCHAR(32) NULL, out_octets NVARCHAR(32) NULL, "
+            "prev_in_octets NVARCHAR(32) NULL, prev_out_octets NVARCHAR(32) NULL, prev_read_at NVARCHAR(32) NULL, "
+            "read_at NVARCHAR(32) NOT NULL, CONSTRAINT PK_switch_if_stat PRIMARY KEY (device_id, if_index))",
+            "IF OBJECT_ID('dbo.switch_if_samples','U') IS NULL CREATE TABLE switch_if_samples ("
+            "id INT IDENTITY(1,1) PRIMARY KEY, device_id INT NOT NULL, if_index INT NOT NULL, "
+            "if_name NVARCHAR(128) NULL, oper_status INT NULL, speed_mbps INT NULL, "
+            "in_octets NVARCHAR(32) NULL, out_octets NVARCHAR(32) NULL, read_at NVARCHAR(32) NOT NULL)",
+            "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name=N'ix_switch_if_samples_device' AND object_id=OBJECT_ID(N'switch_if_samples')) "
+            "CREATE INDEX ix_switch_if_samples_device ON switch_if_samples(device_id, read_at)",
         )
         for stmt in statements:
             try:
@@ -744,6 +761,49 @@ def ensure_cdp_schema(con) -> None:
             switch_count INTEGER
         )"""
     )
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_entity (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            member_no INTEGER,
+            ent_name TEXT,
+            serial TEXT,
+            model TEXT,
+            firmware TEXT,
+            read_at TEXT NOT NULL
+        )"""
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS ix_switch_entity_device ON switch_entity(device_id)")
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_if_stat (
+            device_id INTEGER NOT NULL,
+            if_index INTEGER NOT NULL,
+            if_name TEXT,
+            oper_status INTEGER,
+            speed_mbps INTEGER,
+            in_octets TEXT,
+            out_octets TEXT,
+            prev_in_octets TEXT,
+            prev_out_octets TEXT,
+            prev_read_at TEXT,
+            read_at TEXT NOT NULL,
+            PRIMARY KEY (device_id, if_index)
+        )"""
+    )
+    con.execute(
+        """CREATE TABLE IF NOT EXISTS switch_if_samples (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER NOT NULL,
+            if_index INTEGER NOT NULL,
+            if_name TEXT,
+            oper_status INTEGER,
+            speed_mbps INTEGER,
+            in_octets TEXT,
+            out_octets TEXT,
+            read_at TEXT NOT NULL
+        )"""
+    )
+    con.execute("CREATE INDEX IF NOT EXISTS ix_switch_if_samples_device ON switch_if_samples(device_id, read_at)")
 
 
 def init_db(con=None):

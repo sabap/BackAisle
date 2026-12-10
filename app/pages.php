@@ -2469,6 +2469,9 @@ function page_device(PDO $db, array $user): void {
     if ($kindPage === '') {
         $kindPage = 'ups';
     }
+    if ($kindPage === 'switch' && function_exists('ba_render_switch_report')) {
+        ba_render_switch_report($db, (int)$id);
+    }
     if ($kindPage === 'switch' && function_exists('ba_render_switch_chassis')) {
         ba_render_switch_chassis($db, $user, $r, $canEditThis);
     }

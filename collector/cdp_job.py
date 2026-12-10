@@ -138,20 +138,199 @@ def _replace_links(con, device_id: int, links: list[dict]) -> None:
         )
 
 
-def _finish(device_id: int, error, links, success: bool, counts=None) -> None:
+def _field(current: str, new: str, limit: int, fill_only: bool) -> str:
+    text = str(new or "").strip()[:limit]
+    if not text:
+        return ""
+    stored = str(current or "").strip()
+    if fill_only and stored:
+        return ""
+    if stored == text:
+        return ""
+    return text
+
+
+def _load_stack(con, device_id: int) -> list[dict]:
+    rows = con.execute(
+        """SELECT id, serial, firmware, model, switch_member, stack_role
+           FROM devices
+           WHERE id=? OR (stack_master_id=? AND LOWER(COALESCE(stack_role,''))='member')""",
+        (device_id, device_id),
+    ).fetchall()
+    return [_cells(row) for row in rows]
+
+
+def _write_identity(con, device_id: int, current: dict, pack: dict) -> None:
+    serial = _field(str(current.get("serial") or ""), str(pack.get("serial") or ""), 128, True)
+    firmware = _field(str(current.get("firmware") or ""), str(pack.get("firmware") or ""), 64, False)
+    model = _field(str(current.get("model") or ""), str(pack.get("model") or ""), 128, True)
+    sets = []
+    args = []
+    if serial:
+        sets.append("serial=?")
+        args.append(serial)
+    if firmware:
+        sets.append("firmware=?")
+        args.append(firmware)
+    if model:
+        sets.append("model=?")
+        args.append(model)
+    if not sets:
+        return
+    args.append(int(current.get("id") or device_id))
+    con.execute("UPDATE devices SET " + ", ".join(sets) + " WHERE id=?", tuple(args))
+
+
+def _save_identity(con, device_id: int, facts: dict) -> int:
+    from switch_facts import assign_identity
+
+    chassis = list(facts.get("chassis") or [])
+    descr = str(facts.get("descr_firmware") or "")
+    if not chassis and not descr:
+        return 0
+    devices = _load_stack(con, device_id)
+    by_id = {}
+    members = set()
+    for row in devices:
+        by_id[int(row.get("id") or 0)] = row
+        if str(row.get("stack_role") or "").strip().lower() != "member":
+            continue
+        try:
+            number = int(row.get("switch_member") or 0)
+        except (TypeError, ValueError):
+            number = 0
+        if number > 0:
+            members.add(number)
+    assigned = assign_identity(chassis, members, descr)
+    rows = assigned["rows"]
+    if rows:
+        con.execute("DELETE FROM switch_entity WHERE device_id=?", (device_id,))
+        ts = _now()
+        for row in rows:
+            con.execute(
+                """INSERT INTO switch_entity
+                   (device_id, member_no, ent_name, serial, model, firmware, read_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (
+                    device_id,
+                    int(row.get("member_no") or 0) or None,
+                    row.get("name") or None,
+                    row.get("serial") or None,
+                    row.get("model") or None,
+                    row.get("firmware") or None,
+                    ts,
+                ),
+            )
+    if device_id in by_id:
+        _write_identity(con, device_id, by_id[device_id], assigned["polled"])
+    for number, pack in assigned["members"].items():
+        for row in devices:
+            try:
+                member_no = int(row.get("switch_member") or 0)
+            except (TypeError, ValueError):
+                member_no = 0
+            if member_no == int(number) and str(row.get("stack_role") or "").strip().lower() == "member":
+                _write_identity(con, int(row.get("id") or 0), row, pack)
+    return len(rows)
+
+
+def _save_interfaces(con, device_id: int, interfaces: list[dict]) -> int:
+    from datetime import timedelta
+
+    ts = _now()
+    kept = 0
+    for row in interfaces:
+        try:
+            ifindex = int(row.get("ifindex") or 0)
+        except (TypeError, ValueError):
+            ifindex = 0
+        if ifindex < 1:
+            continue
+        name = str(row.get("name") or "").strip()[:128]
+        incoming = str(row.get("in_octets") or "").strip()
+        outgoing = str(row.get("out_octets") or "").strip()
+        if incoming and not incoming.isdigit():
+            incoming = ""
+        if outgoing and not outgoing.isdigit():
+            outgoing = ""
+        speed = row.get("speed_mbps")
+        oper = row.get("oper")
+        fresh = bool(incoming and outgoing)
+        existing = con.execute(
+            "SELECT in_octets, out_octets, read_at, if_name, oper_status, speed_mbps FROM switch_if_stat WHERE device_id=? AND if_index=?",
+            (device_id, ifindex),
+        ).fetchone()
+        if existing:
+            cells = _cells(existing)
+            if not name:
+                name = str(cells.get("if_name") or "")
+            if oper in (None, ""):
+                oper = cells.get("oper_status")
+            if speed in (None, ""):
+                speed = cells.get("speed_mbps")
+            if fresh:
+                con.execute(
+                    """UPDATE switch_if_stat
+                       SET if_name=?, oper_status=?, speed_mbps=?, in_octets=?, out_octets=?,
+                           prev_in_octets=?, prev_out_octets=?, prev_read_at=?, read_at=?
+                       WHERE device_id=? AND if_index=?""",
+                    (
+                        name or None, oper, speed, incoming, outgoing,
+                        cells.get("in_octets"), cells.get("out_octets"), cells.get("read_at"),
+                        ts, device_id, ifindex,
+                    ),
+                )
+            else:
+                con.execute(
+                    """UPDATE switch_if_stat
+                       SET if_name=?, oper_status=?, speed_mbps=?
+                       WHERE device_id=? AND if_index=?""",
+                    (name or None, oper, speed, device_id, ifindex),
+                )
+        else:
+            con.execute(
+                """INSERT INTO switch_if_stat
+                   (device_id, if_index, if_name, oper_status, speed_mbps, in_octets, out_octets, read_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (device_id, ifindex, name or None, oper, speed, incoming or None, outgoing or None, ts),
+            )
+        if fresh:
+            con.execute(
+                """INSERT INTO switch_if_samples
+                   (device_id, if_index, if_name, oper_status, speed_mbps, in_octets, out_octets, read_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (device_id, ifindex, name or None, oper, speed, incoming, outgoing, ts),
+            )
+        kept += 1
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+    con.execute(
+        "DELETE FROM switch_if_samples WHERE device_id=? AND read_at < ?",
+        (device_id, cutoff),
+    )
+    return kept
+
+
+def _finish(device_id: int, error, links, success: bool, counts=None, facts=None) -> None:
     from db import connect
 
+    chassis_n = 0
+    if_n = 0
     con = connect()
     try:
         if success:
             _replace_links(con, device_id, links or [])
+            try:
+                chassis_n = _save_identity(con, device_id, facts or {})
+                if_n = _save_interfaces(con, device_id, list((facts or {}).get("interfaces") or []))
+            except Exception:
+                _log(f"cdp device={device_id} facts=miss")
         _save_status(con, device_id, error, counts, success)
         if hasattr(con, "commit"):
             con.commit()
     finally:
         con.close()
     kept = 0 if counts is None else int(counts.get("switch_neighbor_count") or 0)
-    _log(f"cdp device={device_id} error={error or 'ok'} switches={kept}")
+    _log(f"cdp device={device_id} error={error or 'ok'} switches={kept} chassis={chassis_n} ifs={if_n}")
 
 
 def _read_one(device: dict, switches: list[dict]) -> None:
@@ -174,12 +353,21 @@ def _read_one(device: dict, switches: list[dict]) -> None:
         return
     links = kept_links(raw.get("neighbors") or [], switches, device_id)
     counts = tally(raw.get("neighbors") or [], switches, device_id)
+    facts = {"descr_firmware": "", "chassis": [], "interfaces": []}
+    try:
+        from switch_facts import apply_if_names, cdp_ifindexes, read_switch_facts
+
+        facts = asyncio.run(read_switch_facts(host, user, auth, priv, cdp_ifindexes(links)))
+        apply_if_names(links, facts.get("interfaces") or [])
+    except Exception:
+        _log(f"cdp device={device_id} facts=miss")
+        facts = {"descr_firmware": "", "chassis": [], "interfaces": []}
     error = None
     if counts["neighbor_count"] == 0:
         error = "empty"
     elif counts["switch_neighbor_count"] == 0:
         error = "no_switches"
-    _finish(device_id, error, links, True, counts)
+    _finish(device_id, error, links, True, counts, facts)
 
 
 def run_cdp_pass() -> None:

@@ -995,6 +995,7 @@ async def poll_cycle(secrets, climate=False, only_ids: list[int] | None = None):
 
 
 def _run_cdp_pass() -> None:
+    # This file is the recycle trigger. The pass also stores chassis identity and CDP interface counters.
     from cdp_job import run_cdp_pass
 
     run_cdp_pass()
